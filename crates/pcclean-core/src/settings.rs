@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::paths::app_dir;
 use crate::session::{REPORT_STEP, Request};
 use crate::steps::STEP_NAMES;
+use crate::util::{MAX_DAYS, write_json_atomic};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -17,7 +19,7 @@ pub struct Settings {
 }
 
 pub fn settings_path(local_app_data: &Path) -> PathBuf {
-    local_app_data.join(r"PcClean\settings.json")
+    app_dir(local_app_data).join("settings.json")
 }
 
 /// Reads the settings. A missing or unreadable file gives the defaults (the Standard preset);
@@ -34,10 +36,10 @@ pub fn load(path: &Path) -> Settings {
     sel.steps.retain(|t| {
         !t.eq_ignore_ascii_case(REPORT_STEP) && STEP_NAMES.iter().any(|s| s.eq_ignore_ascii_case(t))
     });
-    if !(1..=3650).contains(&sel.older_than_days) {
+    if !(1..=MAX_DAYS).contains(&sel.older_than_days) {
         sel.older_than_days = defaults.older_than_days;
     }
-    if sel.recycle_older_than_days > 3650 {
+    if sel.recycle_older_than_days > MAX_DAYS {
         sel.recycle_older_than_days = defaults.recycle_older_than_days;
     }
     s
@@ -45,11 +47,5 @@ pub fn load(path: &Path) -> Settings {
 
 /// Writes the settings through a temporary file, so a crash never leaves half a file.
 pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let text = serde_json::to_string_pretty(settings).map_err(io::Error::other)?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, text)?;
-    fs::rename(&tmp, path)
+    write_json_atomic(path, settings)
 }

@@ -66,6 +66,8 @@ impl Default for Options {
 
 /// Hooks to whoever drives the run (CLI or GUI).
 pub trait Ui: Send + Sync {
+    /// The run holds the single-instance lock and has opened its log; the steps start next.
+    fn opened(&self, _log: &Path) {}
     /// Step `index` (0-based) of the `total` selected steps is about to run.
     fn begin(&self, _step: &'static str, _index: usize, _total: usize) {}
     /// The step finished and added these rows.

@@ -8,11 +8,12 @@ use std::time::SystemTime;
 
 use crate::clock::{stamp, time_of_day};
 use crate::ctx::LogSink;
+use crate::paths::app_dir;
 
 pub const KEEP_LOGS: usize = 20;
 
 pub fn log_dir(local_app_data: &Path) -> PathBuf {
-    local_app_data.join(r"PcClean\logs")
+    app_dir(local_app_data).join("logs")
 }
 
 pub struct FileLog {

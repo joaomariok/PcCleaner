@@ -1,5 +1,7 @@
 //! Command-line flags (the script's parameters in kebab-case, plus --preset, --json and --yes).
 
+use pcclean_core::util::MAX_DAYS;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cli {
     pub apply: bool,
@@ -91,7 +93,7 @@ pub fn parse(raw: &[String]) -> Result<Cli, String> {
         match flag.to_ascii_lowercase().as_str() {
             "--apply" => cli.apply = true,
             "--downloads" => cli.downloads = true,
-            "--older-than-days" => cli.older_than_days = number(&flag, value(), 1, 3650)?,
+            "--older-than-days" => cli.older_than_days = number(&flag, value(), 1, MAX_DAYS)?,
             "--shader-cache" => cli.shader_cache = true,
             "--remove-previous-windows" => cli.remove_previous_windows = true,
             "--compact-wsl" => cli.compact_wsl = true,
@@ -100,7 +102,7 @@ pub fn parse(raw: &[String]) -> Result<Cli, String> {
             "--app-cache" => cli.app_cache = true,
             "--thumbnails" => cli.thumbnails = true,
             "--custom-folders" => cli.custom_folders = true,
-            "--recycle-older-than-days" => cli.recycle_older_than_days = number(&flag, value(), 0, 3650)?,
+            "--recycle-older-than-days" => cli.recycle_older_than_days = number(&flag, value(), 0, MAX_DAYS)?,
             "--no-elevate" => cli.no_elevate = true,
             "--skip" => cli.skip.push(value().ok_or("--skip needs step names")?),
             "--only" => cli.only.push(value().ok_or("--only needs step names")?),

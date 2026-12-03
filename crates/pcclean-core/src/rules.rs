@@ -14,14 +14,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::fsops::{is_dir_attr, is_reparse};
-use crate::util::wildcard_match;
+use crate::paths::app_dir;
+use crate::util::{MAX_DAYS, wildcard_match, write_json_atomic};
 
 /// The steps that run rules. Built-in rules name theirs; the user's own rules run in [`CUSTOM_STEP`].
 pub const RULE_STEPS: [&str; 4] = ["BrowserCache", "AppCache", "Thumbnails", CUSTOM_STEP];
 pub const CUSTOM_STEP: &str = "CustomFolders";
 
 const BUILTIN_JSON: &str = include_str!("default-rules.json");
-const MAX_DAYS: u32 = 3650;
 
 /// A rule as the engine runs it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -75,7 +75,7 @@ impl LoadedRules {
 }
 
 pub fn rules_path(local_app_data: &Path) -> PathBuf {
-    local_app_data.join(r"PcClean\rules.json")
+    app_dir(local_app_data).join("rules.json")
 }
 
 /// The built-in rules plus the rules file at `path` (a missing file means no changes).
@@ -466,7 +466,7 @@ pub fn refusal(path: &Path, env: &dyn Fn(&str) -> Option<String>) -> Option<Stri
         var("ProgramFiles"),
         var("ProgramFiles(x86)"),
         var("ProgramW6432"),
-        var("LOCALAPPDATA").map(|l| l.join("PcClean")),
+        var("LOCALAPPDATA").map(|l| app_dir(&l)),
     ];
     for s in subtrees.into_iter().flatten() {
         if any(&s, &|m, t| starts_with(m, t) || starts_with(t, m)) {
@@ -711,7 +711,7 @@ pub fn save_custom(
         out.push(Value::Object(obj));
     }
     map.insert("rules".into(), Value::Array(out));
-    write_atomic(path, &Value::Object(map)).map_err(|e| vec![format!("Could not save rules.json: {e}")])
+    write_json_atomic(path, &Value::Object(map)).map_err(|e| vec![format!("Could not save rules.json: {e}")])
 }
 
 /// Creates an empty rules file (for "Open rules.json") unless one exists.
@@ -719,15 +719,5 @@ pub fn ensure_file(path: &Path) -> io::Result<()> {
     if path.exists() {
         return Ok(());
     }
-    write_atomic(path, &serde_json::json!({ "rules": [] }))
-}
-
-fn write_atomic(path: &Path, value: &Value) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, text)?;
-    fs::rename(&tmp, path)
+    write_json_atomic(path, &serde_json::json!({ "rules": [] }))
 }

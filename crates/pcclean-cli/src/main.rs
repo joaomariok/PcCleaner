@@ -9,21 +9,24 @@ use std::time::SystemTime;
 
 use pcclean_core::clock::format_local;
 use pcclean_core::elevation::{different_account, relaunch_elevated};
-use pcclean_core::instance::{self, LOCK_NAME};
-use pcclean_core::log::{FileLog, log_dir};
+use pcclean_core::instance::LOCK_NAME;
+use pcclean_core::log::log_dir;
 use pcclean_core::rules::{self, rules_path};
+use pcclean_core::run::{RunEnv, RunError, execute, mode_text};
 use pcclean_core::selection::parse_step_list;
 use pcclean_core::sys::Sys;
 use pcclean_core::sys_windows::WindowsSys;
 use pcclean_core::util::format_gb;
-use pcclean_core::{Ctx, LogSink, Options, Preset, Selection, Ui, engine};
+use pcclean_core::{Options, Preset, Selection, Ui};
 
-use output::{Color, free_space_line, paint, render_table};
+use output::{Color, paint, render_table};
 
 struct CliUi {
     colors: bool,
     json: bool,
     yes: bool,
+    apply: bool,
+    admin: bool,
 }
 
 impl CliUi {
@@ -38,6 +41,17 @@ impl CliUi {
 }
 
 impl Ui for CliUi {
+    fn opened(&self, log: &std::path::Path) {
+        self.say("");
+        self.say(&paint(
+            self.colors,
+            Color::Cyan,
+            &format!("PcClean - {}", mode_text(self.apply)),
+        ));
+        self.say(&format!("Administrator: {}   Log: {}", self.admin, log.display()));
+        self.say("");
+    }
+
     fn step(&self, text: &str) {
         self.say(&paint(self.colors, Color::Gray, &format!("  - {text}")));
     }
@@ -184,19 +198,6 @@ fn run() -> i32 {
         return 1;
     }
 
-    let Some(lock) = instance::acquire(LOCK_NAME) else {
-        eprintln!(
-            "{}",
-            paint(
-                colors,
-                Color::Yellow,
-                "WARNING: PcClean is already running in another window. Nothing was done."
-            )
-        );
-        pause_if_child(cli.elevated_child);
-        return 1;
-    };
-
     let Some(local) = sys.env("LOCALAPPDATA").map(PathBuf::from) else {
         return fail("LOCALAPPDATA is not set");
     };
@@ -205,61 +206,38 @@ fn run() -> i32 {
     for e in &loaded.errors {
         eprintln!("{}", paint(colors, Color::Yellow, &format!("WARNING: {e}")));
     }
-    let rules_digest = loaded.digest();
-    opts.rules = loaded.rules;
-    let log = match FileLog::create(&log_dir(&local), opts.apply, opts.run_start) {
-        Ok(l) => l,
-        Err(e) => return fail(&format!("Could not create the log: {e}")),
-    };
     let ui = CliUi {
         colors,
         json: cli.json,
         yes: cli.yes,
+        apply: opts.apply,
+        admin: is_admin,
     };
-    let mode_text = if opts.apply {
-        "APPLY (files will be deleted)"
-    } else {
-        "DRY RUN (nothing will be deleted)"
+    let env = RunEnv {
+        sys: &sys,
+        log_dir: log_dir(&local),
+        rules_path: rules_file,
+        lock_name: LOCK_NAME,
     };
-    ui.say("");
-    ui.say(&paint(colors, Color::Cyan, &format!("PcClean - {mode_text}")));
-    ui.say(&format!(
-        "Administrator: {is_admin}   Log: {}",
-        log.path().display()
-    ));
-    ui.say("");
-    log.line(&format!(
-        "START mode={mode_text} admin={is_admin} args={}",
-        raw.join(" ")
-    ));
-    log.line(&format!(
-        "RULES {} in effect ({rules_digest}); file {}",
-        opts.rules.len(),
-        rules_file.display()
-    ));
-    for e in &loaded.errors {
-        log.line(&format!("RULES error: {e}"));
-    }
-
-    let ctx = Ctx::new(&sys, &opts, &log, &ui);
-    let report = engine::run(&ctx, &selection);
-    let totals = report.totals();
-    log.line(&format!(
-        "ROW  TOTAL | found {} | freed {}",
-        format_gb(Some(totals.found_bytes as i64)),
-        if opts.apply {
-            format_gb(Some(totals.freed_bytes))
-        } else {
-            "-".into()
+    let start = format!("args={}", raw.join(" "));
+    let (apply, downloads, older_than_days) = (opts.apply, opts.downloads, opts.older_than_days);
+    let done = match execute(&env, opts, &selection, loaded, &start, &ui) {
+        Ok(d) => d,
+        Err(e @ RunError::Busy) => {
+            eprintln!("{}", paint(colors, Color::Yellow, &format!("WARNING: {e}")));
+            pause_if_child(cli.elevated_child);
+            return 1;
         }
-    ));
-    let free_line = free_space_line(&report);
+        Err(e) => return fail(&e.to_string()),
+    };
+    let (report, totals) = (&done.report, &done.totals);
+    let free_line = report.free_space_line();
 
     if cli.json {
-        let mut v = serde_json::to_value(&report).unwrap_or_default();
-        v["admin"] = serde_json::json!(is_admin);
-        v["logPath"] = serde_json::json!(log.path());
-        v["totals"] = serde_json::to_value(&totals).unwrap_or_default();
+        let mut v = serde_json::to_value(report).unwrap_or_default();
+        v["admin"] = serde_json::json!(done.admin);
+        v["logPath"] = serde_json::json!(done.log_path);
+        v["totals"] = serde_json::to_value(totals).unwrap_or_default();
         println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
     } else {
         println!();
@@ -278,12 +256,12 @@ fn run() -> i32 {
                 )
             );
         }
-        println!("{}\n", render_table(&report));
-        if opts.downloads && !opts.apply && !report.downloads.is_empty() {
+        println!("{}\n", render_table(report));
+        if downloads && !apply && !report.downloads.is_empty() {
             let total: u64 = report.downloads.iter().map(|f| f.bytes).sum();
             println!(
                 "Downloads older than {} days ({} files, {} GB):",
-                opts.older_than_days,
+                older_than_days,
                 report.downloads.len(),
                 format_gb(Some(total as i64))
             );
@@ -309,7 +287,7 @@ fn run() -> i32 {
                 )
             );
         }
-        if !opts.apply {
+        if !apply {
             println!(
                 "{}",
                 paint(
@@ -319,10 +297,8 @@ fn run() -> i32 {
                 )
             );
         }
-        println!("Log: {}", log.path().display());
+        println!("Log: {}", done.log_path.display());
     }
-    log.line(&format!("END {free_line}"));
-    drop(lock);
     pause_if_child(cli.elevated_child);
     0
 }

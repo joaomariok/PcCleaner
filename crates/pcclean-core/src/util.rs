@@ -1,5 +1,26 @@
 //! Small helpers shared by steps.
 
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use serde::Serialize;
+
+/// Largest age, in days, that any option or rule accepts (about ten years).
+pub const MAX_DAYS: u32 = 3650;
+
+/// Writes `value` as pretty JSON through a temporary file beside `path`, so a crash never leaves half
+/// a file. Creates the folder first.
+pub fn write_json_atomic(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, text)?;
+    fs::rename(&tmp, path)
+}
+
 /// Case-insensitive wildcard match supporting `*` and `?` (what the script relies on from PowerShell's
 /// `-like` and `Get-Process -Name`).
 pub fn wildcard_match(pattern: &str, text: &str) -> bool {
@@ -112,6 +133,22 @@ mod tests {
         assert!(!is_version_name("1.2-beta"));
         assert!(!is_version_name("1..2"));
         assert!(version_key("10.2") > version_key("9.9"));
+    }
+
+    #[test]
+    fn json_is_written_through_a_temp_file_into_a_new_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let path = t.path().join(r"new\file.json");
+        write_json_atomic(&path, &serde_json::json!({ "a": 1 })).unwrap();
+        write_json_atomic(&path, &serde_json::json!({ "a": 2 })).unwrap();
+        let back: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(back["a"], 2);
+        let names: Vec<String> = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["file.json"], "no temporary file is left behind");
     }
 
     #[test]

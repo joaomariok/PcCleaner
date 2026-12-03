@@ -205,6 +205,28 @@ fn the_refusal_list_cannot_be_reached_by_any_rule() {
     }
 }
 
+#[test]
+fn every_app_file_is_in_the_folder_the_refusal_list_protects() {
+    let t = tempfile::tempdir().unwrap();
+    let sys = FakeSys::new(t.path());
+    let env = env_of(&sys);
+    let local = sys.env_dir("LOCALAPPDATA");
+    let dir = crate::paths::app_dir(&local);
+    for p in [
+        rules_path(&local),
+        crate::settings::settings_path(&local),
+        crate::log::log_dir(&local),
+    ] {
+        assert!(
+            p.starts_with(&dir),
+            "{} is outside {}",
+            p.display(),
+            dir.display()
+        );
+    }
+    assert!(refusal(&dir, &env).is_some());
+}
+
 /// The 8.3 short form of an existing path (the path itself when the volume has no short names).
 fn short_name(p: &Path) -> PathBuf {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};

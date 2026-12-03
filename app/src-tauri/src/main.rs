@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use pcclean_core::elevation::{ERROR_CANCELLED, relaunch_elevated};
 use pcclean_core::instance::LOCK_NAME;
 use pcclean_core::log::log_dir;
+use pcclean_core::paths::app_dir;
 use pcclean_core::rules::{self, CustomFolder, RulesView, rules_path};
 use pcclean_core::selection::Preset;
 use pcclean_core::session::{
@@ -235,7 +236,7 @@ fn main() {
         .filter(|v| !v.trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    let webview_dir = local.join(r"PcClean\webview");
+    let webview_dir = app_dir(&local).join("webview");
     let title = if admin {
         "PcClean (Administrator)"
     } else {

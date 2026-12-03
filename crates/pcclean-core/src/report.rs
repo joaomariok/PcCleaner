@@ -192,6 +192,30 @@ impl Report {
         self.rows.push(row);
     }
 
+    /// `Free space (GB):  C: 10.00 -> 12.00 (+2.00)   D: ...` for the drives present before and after.
+    pub fn free_space_line(&self) -> String {
+        let parts: Vec<String> = self
+            .free_after
+            .iter()
+            .filter_map(|(drv, after)| {
+                let before = *self.free_before.get(drv)?;
+                let chg = *after as i64 - before as i64;
+                let sign = if (chg as f64 / 1_073_741_824.0 * 100.0).round() > 0.0 {
+                    "+"
+                } else {
+                    ""
+                };
+                Some(format!(
+                    "{drv} {} -> {} ({sign}{})",
+                    format_gb(Some(before as i64)),
+                    format_gb(Some(*after as i64)),
+                    format_gb(Some(chg))
+                ))
+            })
+            .collect();
+        format!("Free space (GB):  {}", parts.join("   "))
+    }
+
     pub fn totals(&self) -> Totals {
         let mut t = Totals::default();
         for r in self.rows.iter().filter(|r| r.in_total()) {
@@ -212,5 +236,19 @@ pub fn file_age(md: &std::fs::Metadata) -> SystemTime {
     match md.created() {
         Ok(c) if c > modified => c,
         _ => modified,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn free_space_line_shows_change() {
+        let mut r = Report::new(true);
+        r.free_before.insert("C:".into(), 10 << 30);
+        r.free_after.insert("C:".into(), 12 << 30);
+        r.free_after.insert("E:".into(), 1 << 30);
+        assert_eq!(r.free_space_line(), "Free space (GB):  C: 10.00 -> 12.00 (+2.00)");
     }
 }

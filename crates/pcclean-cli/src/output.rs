@@ -115,30 +115,6 @@ pub fn render_table(report: &Report) -> String {
     out.join("\n")
 }
 
-/// `C: 10.00 -> 12.00 (+2.00)   D: ...` for drives present before and after.
-pub fn free_space_line(report: &Report) -> String {
-    let parts: Vec<String> = report
-        .free_after
-        .iter()
-        .filter_map(|(drv, after)| {
-            let before = *report.free_before.get(drv)?;
-            let chg = *after as i64 - before as i64;
-            let sign = if (chg as f64 / 1_073_741_824.0 * 100.0).round() > 0.0 {
-                "+"
-            } else {
-                ""
-            };
-            Some(format!(
-                "{drv} {} -> {} ({sign}{})",
-                format_gb(Some(before as i64)),
-                format_gb(Some(*after as i64)),
-                format_gb(Some(chg))
-            ))
-        })
-        .collect();
-    format!("Free space (GB):  {}", parts.join("   "))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,14 +163,5 @@ mod tests {
         assert_eq!(cells[0][3], "-");
         assert_eq!(cells[1][3], "-");
         assert!(render_table(&r).contains("TOTAL"));
-    }
-
-    #[test]
-    fn free_space_line_shows_change() {
-        let mut r = Report::new(true);
-        r.free_before.insert("C:".into(), 10 << 30);
-        r.free_after.insert("C:".into(), 12 << 30);
-        r.free_after.insert("E:".into(), 1 << 30);
-        assert_eq!(free_space_line(&r), "Free space (GB):  C: 10.00 -> 12.00 (+2.00)");
     }
 }

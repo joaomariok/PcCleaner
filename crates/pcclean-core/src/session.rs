@@ -13,14 +13,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::ctx::{Ctx, LogSink, Options, Ui};
 use crate::engine;
-use crate::instance;
-use crate::log::FileLog;
 use crate::report::{Report, Row, Totals};
 use crate::rules::{self, CUSTOM_STEP};
+pub use crate::run::RunEnv;
+use crate::run::execute;
 use crate::selection::{Preset, Selection};
 use crate::steps::{ADMIN_STEPS, STEP_NAMES};
 use crate::sys::Sys;
-use crate::util::format_gb;
+use crate::util::MAX_DAYS;
 
 /// Steps that only clean when ticked; a preset never ticks Downloads, PreviousWindows or Wsl.
 pub const OPT_IN_STEPS: [&str; 8] = [
@@ -85,11 +85,15 @@ impl Request {
         {
             return Err(format!("Unknown step '{bad}'."));
         }
-        if !(1..=3650).contains(&self.older_than_days) {
-            return Err("The Downloads age must be between 1 and 3650 days.".into());
+        if !(1..=MAX_DAYS).contains(&self.older_than_days) {
+            return Err(format!(
+                "The Downloads age must be between 1 and {MAX_DAYS} days."
+            ));
         }
-        if self.recycle_older_than_days > 3650 {
-            return Err("The Recycle Bin age must be between 0 and 3650 days.".into());
+        if self.recycle_older_than_days > MAX_DAYS {
+            return Err(format!(
+                "The Recycle Bin age must be between 0 and {MAX_DAYS} days."
+            ));
         }
         Ok(())
     }
@@ -329,14 +333,6 @@ impl Ui for EventUi {
     }
 }
 
-/// Where a run happens: the machine, the log folder, the rules file and the single-instance lock's name.
-pub struct RunEnv<'a> {
-    pub sys: &'a dyn Sys,
-    pub log_dir: PathBuf,
-    pub rules_path: PathBuf,
-    pub lock_name: &'a str,
-}
-
 /// What a clean takes from the scan it follows. Not part of [`Request`], so never saved. Unknown keys
 /// are an error: a misspelt key must not turn into "recycle every file".
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -363,83 +359,41 @@ pub struct Outcome {
     pub rule_errors: Vec<String>,
 }
 
-/// Runs a scan, analysis or clean on the calling thread. The single-instance lock is taken and
-/// released on this thread (a mutex is owned by the thread that acquired it).
+/// Runs a scan, analysis or clean on the calling thread (see [`crate::run::execute`]). Everything
+/// that can refuse the request is checked before the run takes the lock or opens a log.
 pub fn run(env: &RunEnv, kind: Kind, req: &Request, picks: &Picks, ui: &dyn Ui) -> Result<Outcome, String> {
     req.validate()?;
     let selection = req.selection(kind)?;
     let apply = kind == Kind::Clean;
     let mut opts = req.options(apply, env.sys.now());
     let loaded = rules::load(&env.rules_path);
-    let rules_digest = loaded.digest();
-    if apply && picks.rules_digest.as_ref().is_some_and(|d| *d != rules_digest) {
+    if apply && picks.rules_digest.as_ref().is_some_and(|d| *d != loaded.digest()) {
         return Err(
             "The folder rules changed since the last scan (rules.json was edited). Scan again before \
              cleaning. Nothing was done."
                 .into(),
         );
     }
-    opts.rules = loaded.rules;
     if apply {
         opts.downloads_picked = picks.downloads.clone();
     }
-    let Some(lock) = instance::acquire(env.lock_name) else {
-        return Err("PcClean is already running in another window. Nothing was done.".into());
-    };
-    let log = FileLog::create(&env.log_dir, apply, opts.run_start)
-        .map_err(|e| format!("Could not create the log: {e}"))?;
-    let admin = env.sys.is_admin();
-    let mode = if apply {
-        "APPLY (files will be deleted)"
-    } else {
-        "DRY RUN (nothing will be deleted)"
-    };
-    log.line(&format!(
-        "START mode={mode} admin={admin} app={kind:?} steps={} deepClean={} olderThanDays={} recycleOlderThanDays={}",
+    let start = format!(
+        "app={kind:?} steps={} deepClean={} olderThanDays={} recycleOlderThanDays={}",
         req.ticked().join(","),
         req.deep_clean,
         req.older_than_days,
         req.recycle_older_than_days
-    ));
-    log.line(&format!(
-        "RULES {} in effect ({rules_digest}); {}",
-        opts.rules.len(),
-        rules_file_note(&env.rules_path, opts.downloads_picked.as_ref().map(Vec::len))
-    ));
-    for e in &loaded.errors {
-        log.line(&format!("RULES error: {e}"));
-    }
-    let ctx = Ctx::new(env.sys, &opts, &log, ui);
-    let report = engine::run(&ctx, &selection);
-    let totals = report.totals();
-    log.line(&format!(
-        "ROW  TOTAL | found {} | freed {}",
-        format_gb(Some(totals.found_bytes as i64)),
-        if apply {
-            format_gb(Some(totals.freed_bytes))
-        } else {
-            "-".into()
-        }
-    ));
-    log.line(if report.cancelled { "END cancelled" } else { "END" });
-    drop(lock);
+    );
+    let done = execute(env, opts, &selection, loaded, &start, ui).map_err(|e| e.to_string())?;
     Ok(Outcome {
         kind,
-        report,
-        totals,
-        admin,
-        log_path: log.path().to_path_buf(),
-        rules_digest,
-        rule_errors: loaded.errors,
+        report: done.report,
+        totals: done.totals,
+        admin: done.admin,
+        log_path: done.log_path,
+        rules_digest: done.rules_digest,
+        rule_errors: done.rule_errors,
     })
-}
-
-fn rules_file_note(path: &std::path::Path, picked: Option<usize>) -> String {
-    let file = format!("file {}", path.display());
-    match picked {
-        Some(n) => format!("{file}; {n} Downloads files picked"),
-        None => file,
-    }
 }
 
 struct Quiet;
