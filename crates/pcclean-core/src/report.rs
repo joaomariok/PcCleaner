@@ -1,0 +1,193 @@
+//! Result rows and totals; mirrors the script's Add-Row / Get-Totals rules.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use serde::Serialize;
+
+use crate::ctx::Ctx;
+use crate::util::format_gb;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Mode {
+    #[serde(rename = "default")]
+    Default,
+    #[serde(rename = "opt-in")]
+    OptIn,
+    #[serde(rename = "opt-in (off)")]
+    OptInOff,
+    #[serde(rename = "report")]
+    Report,
+}
+
+impl Mode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Mode::Default => "default",
+            Mode::OptIn => "opt-in",
+            Mode::OptInOff => "opt-in (off)",
+            Mode::Report => "report",
+        }
+    }
+
+    /// Opt-in steps are "opt-in" when switched on and "opt-in (off)" otherwise.
+    pub fn opt_in(on: bool) -> Mode {
+        if on { Mode::OptIn } else { Mode::OptInOff }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Row {
+    pub category: String,
+    /// Step name (`Temp`, `Npm`, ...) this row belongs to.
+    pub step: &'static str,
+    pub mode: Mode,
+    /// Bytes found; `None` when not measured (e.g. needs admin).
+    pub found_bytes: Option<u64>,
+    /// Bytes freed (apply mode only); can be negative when a cache grew meanwhile.
+    pub freed_bytes: Option<i64>,
+    pub skipped: Option<u32>,
+    pub note: String,
+    /// Found is not space a clean would free (a disk's file size, files moved to the Recycle Bin).
+    pub no_total: bool,
+}
+
+impl Row {
+    /// Counted in the TOTAL row (report-only rows and opt-ins that are off are not).
+    pub fn in_total(&self) -> bool {
+        !matches!(self.mode, Mode::Report | Mode::OptInOff)
+    }
+}
+
+/// A file listed for the user (Downloads candidates).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedFile {
+    pub path: PathBuf,
+    pub bytes: u64,
+    /// Newer of creation and last-write time, as Unix seconds.
+    pub age_unix: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Totals {
+    pub found_bytes: u64,
+    pub freed_bytes: i64,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    pub apply: bool,
+    pub rows: Vec<Row>,
+    /// Old Downloads files, largest first (filled by the Downloads step).
+    pub downloads: Vec<ListedFile>,
+    pub free_before: BTreeMap<String, u64>,
+    pub free_after: BTreeMap<String, u64>,
+    pub not_run: Vec<String>,
+    pub cancelled: bool,
+}
+
+/// Arguments of one row, built with the helpers below.
+pub struct RowSpec<'s> {
+    pub category: &'s str,
+    pub mode: Mode,
+    pub found: Option<u64>,
+    pub freed: Option<i64>,
+    pub skipped: Option<u32>,
+    pub note: &'s str,
+    pub no_total: bool,
+}
+
+impl<'s> RowSpec<'s> {
+    pub fn new(category: &'s str, mode: Mode) -> Self {
+        RowSpec {
+            category,
+            mode,
+            found: None,
+            freed: None,
+            skipped: None,
+            note: "",
+            no_total: false,
+        }
+    }
+    pub fn found(mut self, v: Option<u64>) -> Self {
+        self.found = v;
+        self
+    }
+    pub fn freed(mut self, v: Option<i64>) -> Self {
+        self.freed = v;
+        self
+    }
+    pub fn skipped(mut self, v: Option<u32>) -> Self {
+        self.skipped = v;
+        self
+    }
+    pub fn note(mut self, v: &'s str) -> Self {
+        self.note = v;
+        self
+    }
+    pub fn no_total(mut self) -> Self {
+        self.no_total = true;
+        self
+    }
+}
+
+impl Report {
+    pub fn new(apply: bool) -> Self {
+        Report {
+            apply,
+            ..Default::default()
+        }
+    }
+
+    /// Adds a row and writes the script's `ROW` log line.
+    pub fn add(&mut self, ctx: &Ctx, step: &'static str, spec: RowSpec) {
+        let row = Row {
+            category: spec.category.to_string(),
+            step,
+            mode: spec.mode,
+            found_bytes: spec.found,
+            // In a dry run nothing is freed, whatever the step passed.
+            freed_bytes: if self.apply { spec.freed } else { None },
+            skipped: spec.skipped,
+            note: spec.note.to_string(),
+            no_total: spec.no_total,
+        };
+        ctx.log(&format!(
+            "ROW  {} | {} | found {} | freed {} | skipped {} | {}",
+            row.category,
+            row.mode.as_str(),
+            format_gb(row.found_bytes.map(|b| b as i64)),
+            format_gb(spec.freed),
+            row.skipped.map(|s| s.to_string()).unwrap_or_default(),
+            row.note
+        ));
+        self.rows.push(row);
+    }
+
+    pub fn totals(&self) -> Totals {
+        let mut t = Totals::default();
+        for r in self.rows.iter().filter(|r| r.in_total()) {
+            if !r.no_total {
+                t.found_bytes += r.found_bytes.unwrap_or(0);
+            }
+            if self.apply {
+                t.freed_bytes += r.freed_bytes.unwrap_or(0);
+            }
+        }
+        t
+    }
+}
+
+/// Newer of creation and last-write time (extracted files often keep an old last-write time).
+pub fn file_age(md: &std::fs::Metadata) -> SystemTime {
+    let modified = md.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    match md.created() {
+        Ok(c) if c > modified => c,
+        _ => modified,
+    }
+}

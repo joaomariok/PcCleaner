@@ -1,0 +1,15 @@
+[package]
+name = "pcclean-core"
+description = "PcClean cleaning engine: measures and removes reclaimable files on Windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+roxmltree.workspace = true
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
