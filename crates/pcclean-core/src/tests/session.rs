@@ -6,12 +6,13 @@ use std::time::{Duration, SystemTime};
 
 use super::dry_run::rich_machine;
 use crate::instance;
+use crate::rules::rules_path;
 use crate::selection::Preset;
 use crate::session::{
-    Control, Event, EventUi, Kind, Outcome, Request, RunEnv, drives, preset_request, run, step_infos,
+    Control, Event, EventUi, Kind, Outcome, Picks, Request, RunEnv, drives, preset_request, run, step_infos,
 };
 use crate::steps::{ADMIN_STEPS, STEP_NAMES};
-use crate::testing::{FakeSys, TestUi};
+use crate::testing::{FakeSys, TestUi, write_file};
 
 static LOCK_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -32,20 +33,35 @@ fn req(steps: &[&str]) -> Request {
 
 /// Runs on the fake machine with a fresh log folder and lock; returns the events too.
 fn run_collect(sys: &FakeSys, kind: Kind, request: &Request) -> (Outcome, Vec<Event>) {
+    let (out, events, _) = try_run(sys, kind, request, &Picks::default());
+    (out.unwrap(), events)
+}
+
+/// Like [`run_collect`], with picks, and the run's log text (the log folder is gone afterwards).
+fn try_run(
+    sys: &FakeSys,
+    kind: Kind,
+    request: &Request,
+    picks: &Picks,
+) -> (Result<Outcome, String>, Vec<Event>, String) {
     let logs = tempfile::tempdir().unwrap();
     let name = lock_name();
     let env = RunEnv {
         sys,
         log_dir: logs.path().to_path_buf(),
+        rules_path: rules_path(&sys.env_dir("LOCALAPPDATA")),
         lock_name: &name,
     };
     let events = Arc::new(Mutex::new(Vec::new()));
     let ev = events.clone();
     let ui = EventUi::new(Arc::new(Control::default()), move |e| ev.lock().unwrap().push(e));
-    let out = run(&env, kind, request, &ui).unwrap();
-    assert!(out.log_path.exists(), "the run wrote its log");
+    let out = run(&env, kind, request, picks, &ui);
+    let log = match &out {
+        Ok(o) => std::fs::read_to_string(&o.log_path).expect("the run wrote its log"),
+        Err(_) => String::new(),
+    };
     let events = events.lock().unwrap().clone();
-    (out, events)
+    (out, events, log)
 }
 
 fn steps_of(out: &Outcome) -> Vec<&'static str> {
@@ -58,7 +74,16 @@ fn steps_of(out: &Outcome) -> Vec<&'static str> {
 
 #[test]
 fn presets_tick_what_the_cli_presets_run() {
-    let opt_ins = ["Downloads", "ShaderCache", "PreviousWindows", "Wsl"];
+    let opt_ins = [
+        "BrowserCache",
+        "AppCache",
+        "Thumbnails",
+        "CustomFolders",
+        "Downloads",
+        "ShaderCache",
+        "PreviousWindows",
+        "Wsl",
+    ];
     let standard = preset_request(Preset::Standard);
     let expected: Vec<&str> = STEP_NAMES
         .iter()
@@ -79,12 +104,15 @@ fn presets_tick_what_the_cli_presets_run() {
 
     let deep = preset_request(Preset::Deep);
     assert!(deep.deep_clean);
-    assert!(deep.ticked().contains(&"ShaderCache"));
-    assert_eq!(deep.ticked().len(), expected.len() + 1);
+    let extra = ["BrowserCache", "AppCache", "Thumbnails", "ShaderCache"];
+    for s in extra {
+        assert!(deep.ticked().contains(&s), "deep ticks {s}");
+    }
+    assert_eq!(deep.ticked().len(), expected.len() + extra.len());
 
     for p in [quick, standard, deep] {
-        for risky in ["Downloads", "PreviousWindows", "Wsl"] {
-            assert!(!p.ticked().contains(&risky), "a preset ticked {risky}");
+        for never in ["Downloads", "PreviousWindows", "Wsl", "CustomFolders"] {
+            assert!(!p.ticked().contains(&never), "a preset ticked {never}");
         }
         assert_eq!((p.older_than_days, p.recycle_older_than_days), (90, 0));
     }
@@ -93,14 +121,25 @@ fn presets_tick_what_the_cli_presets_run() {
 #[test]
 fn ticked_opt_ins_switch_their_flags_on() {
     let r = Request {
-        steps: vec!["downloads".into(), "Wsl".into(), "Temp".into()],
+        steps: vec![
+            "downloads".into(),
+            "Wsl".into(),
+            "Temp".into(),
+            "browsercache".into(),
+            "CustomFolders".into(),
+        ],
         deep_clean: true,
         older_than_days: 30,
         recycle_older_than_days: 7,
     };
     let o = r.options(true, SystemTime::now());
     assert!(o.apply && o.downloads && o.compact_wsl && o.deep_clean);
-    assert!(!o.shader_cache && !o.remove_previous_windows);
+    assert!(o.browser_cache && o.custom_folders);
+    assert!(!o.shader_cache && !o.remove_previous_windows && !o.app_cache && !o.thumbnails);
+    assert!(
+        o.rules.is_empty() && o.downloads_picked.is_none(),
+        "filled in by the run"
+    );
     assert_eq!((o.older_than_days, o.recycle_older_than_days), (30, 7));
     assert!(!r.options(false, SystemTime::now()).apply);
 }
@@ -128,6 +167,7 @@ fn invalid_requests_are_refused_before_anything_runs() {
     let env = RunEnv {
         sys: &sys,
         log_dir: logs.path().to_path_buf(),
+        rules_path: rules_path(&sys.env_dir("LOCALAPPDATA")),
         lock_name: &name,
     };
     let bad = [
@@ -143,7 +183,10 @@ fn invalid_requests_are_refused_before_anything_runs() {
         req(&[]),
     ];
     for r in bad {
-        assert!(run(&env, Kind::Clean, &r, &TestUi::default()).is_err(), "{r:?}");
+        assert!(
+            run(&env, Kind::Clean, &r, &Picks::default(), &TestUi::default()).is_err(),
+            "{r:?}"
+        );
     }
     assert!(sys.change_log().is_empty());
     assert_eq!(
@@ -162,6 +205,11 @@ fn step_infos_flag_admin_opt_in_on_demand_and_report_steps() {
     assert!(get("Wsl").opt_in && get("Wsl").admin);
     assert!(get("Dism").on_demand && !get("Temp").on_demand);
     assert!(get("Report").report_only);
+    for s in ["BrowserCache", "AppCache", "Thumbnails", "CustomFolders"] {
+        assert!(get(s).opt_in && !get(s).admin, "{s}");
+    }
+    let free: Vec<&str> = infos.iter().filter(|i| i.preset_free).map(|i| i.name).collect();
+    assert_eq!(free, vec!["CustomFolders"]);
 }
 
 // ---- runs ---------------------------------------------------------------------------------------
@@ -258,12 +306,142 @@ fn clean_runs_only_the_ticked_steps() {
         "unticked opt-in kept"
     );
     assert!(
+        local
+            .join(r"Google\Chrome\User Data\Default\Cache\Cache_Data\f_000001")
+            .exists()
+            && t.path().join(r"custom\build\old.obj").exists(),
+        "unticked rule steps kept"
+    );
+    assert!(
         sys.env_dir("APPDATA")
             .join(r"Code\CachedExtensionVSIXs\x.vsix")
             .exists(),
         "unticked default step kept"
     );
     assert!(local.join(r"Claude-Data\vm.img").exists(), "report-only kept");
+}
+
+#[test]
+fn clean_of_the_rule_steps_empties_caches_but_keeps_what_is_beside_them() {
+    let t = tempfile::tempdir().unwrap();
+    let sys = rich_machine(t.path(), false);
+    let r = req(&["BrowserCache", "AppCache", "Thumbnails", "CustomFolders"]);
+    let (out, _) = run_collect(&sys, Kind::Clean, &r);
+    assert_eq!(
+        steps_of(&out),
+        vec!["BrowserCache", "AppCache", "Thumbnails", "CustomFolders"]
+    );
+    assert!(out.rule_errors.is_empty(), "{:?}", out.rule_errors);
+    let local = sys.env_dir("LOCALAPPDATA");
+    let chrome = local.join(r"Google\Chrome\User Data");
+    let explorer = local.join(r"Microsoft\Windows\Explorer");
+    for gone in [
+        chrome.join(r"Default\Cache\Cache_Data\f_000001"),
+        chrome.join(r"Profile 1\Code Cache\js\index"),
+        sys.env_dir("APPDATA").join(r"discord\Cache\Cache_Data\data_0"),
+        explorer.join("thumbcache_96.db"),
+        t.path().join(r"custom\build\old.obj"),
+    ] {
+        assert!(!gone.exists(), "not cleaned: {}", gone.display());
+    }
+    for kept in [chrome.join(r"Default\Cookies"), explorer.join("iconcache_16.db")] {
+        assert!(kept.exists(), "touched: {}", kept.display());
+    }
+    assert!(
+        chrome.join(r"Default\Cache").is_dir(),
+        "the cache folder itself stays"
+    );
+    let row = out
+        .report
+        .rows
+        .iter()
+        .find(|r| r.category == "Old builds")
+        .unwrap();
+    assert_eq!((row.freed_bytes, row.skipped), (Some(10), Some(0)));
+}
+
+#[test]
+fn a_clean_refuses_rules_that_changed_since_the_scan() {
+    let t = tempfile::tempdir().unwrap();
+    let sys = rich_machine(t.path(), false);
+    let r = req(&["CustomFolders"]);
+    let (scan, _) = run_collect(&sys, Kind::Scan, &r);
+    let digest = scan.rules_digest.clone();
+    assert_eq!(digest, run_collect(&sys, Kind::Scan, &r).0.rules_digest, "stable");
+
+    // rules.json is edited between the scan and the clean.
+    write_file(&t.path().join(r"other\x.bin"), 10, 0);
+    let file = rules_path(&sys.env_dir("LOCALAPPDATA"));
+    let edited = serde_json::json!({"rules": [
+        {"id": "builds", "name": "Old builds", "paths": [t.path().join("custom")]},
+        {"id": "other", "name": "Other", "paths": [t.path().join("other")]}
+    ]});
+    std::fs::write(&file, edited.to_string()).unwrap();
+    let picks = Picks {
+        rules_digest: Some(digest),
+        ..Picks::default()
+    };
+    let (refused, events, _) = try_run(&sys, Kind::Clean, &r, &picks);
+    assert!(refused.unwrap_err().contains("rules changed"));
+    assert!(events.is_empty() && sys.change_log().is_empty(), "nothing ran");
+    assert!(t.path().join(r"other\x.bin").exists());
+
+    // A new scan gives the digest the clean accepts.
+    let fresh = Picks {
+        rules_digest: Some(run_collect(&sys, Kind::Scan, &r).0.rules_digest),
+        ..Picks::default()
+    };
+    let (out, _, _) = try_run(&sys, Kind::Clean, &r, &fresh);
+    assert!(out.is_ok());
+    assert!(!t.path().join(r"other\x.bin").exists());
+}
+
+#[test]
+fn a_clean_recycles_only_the_picked_downloads() {
+    let t = tempfile::tempdir().unwrap();
+    let sys = rich_machine(t.path(), false);
+    let dl = sys.downloads.clone().unwrap();
+    write_file(&dl.join("keep.iso"), 10, 400);
+    let (scan, _) = run_collect(&sys, Kind::Scan, &req(&["Downloads"]));
+    assert_eq!(scan.report.downloads.len(), 2);
+    let row = scan.report.rows.iter().find(|r| r.step == "Downloads").unwrap();
+    assert_eq!(
+        row.folders,
+        vec![dl.clone()],
+        "the window can open and shorten paths"
+    );
+    // The window sends the ticked files; case and a file that is gone do not matter.
+    let picks = Picks {
+        downloads: Some(vec![
+            std::path::PathBuf::from(dl.join("old.zip").to_string_lossy().to_uppercase()),
+            dl.join("gone.txt"),
+        ]),
+        rules_digest: Some(scan.rules_digest.clone()),
+    };
+    let (out, _, _) = try_run(&sys, Kind::Clean, &req(&["Downloads"]), &picks);
+    let out = out.unwrap();
+    assert!(!dl.join("old.zip").exists() && dl.join("keep.iso").exists());
+    let recycled: Vec<String> = sys
+        .change_log()
+        .into_iter()
+        .filter(|c| c.starts_with("recycle "))
+        .collect();
+    assert_eq!(recycled.len(), 1, "{recycled:?}");
+    assert!(out.report.rows[0].note.contains("kept 1 unticked files"));
+}
+
+#[test]
+fn rules_file_problems_reach_the_window_and_the_log() {
+    let t = tempfile::tempdir().unwrap();
+    let sys = rich_machine(t.path(), false);
+    std::fs::write(rules_path(&sys.env_dir("LOCALAPPDATA")), "{ not json").unwrap();
+    let (out, _, log) = try_run(&sys, Kind::Scan, &Request::default(), &Picks::default());
+    let out = out.unwrap();
+    assert_eq!(out.rule_errors.len(), 1);
+    assert!(out.rule_errors[0].contains("only the built-in rules"));
+    assert!(!out.report.rows.iter().any(|r| r.step == "CustomFolders"));
+    assert!(out.report.rows.iter().any(|r| r.category == "Chrome cache"));
+    assert!(log.contains("RULES error: rules.json is not valid"), "{log}");
 }
 
 #[test]
@@ -277,6 +455,7 @@ fn clean_waits_for_the_windows_answer_before_compacting_wsl() {
         let env = RunEnv {
             sys: &sys,
             log_dir: logs.path().to_path_buf(),
+            rules_path: rules_path(&sys.env_dir("LOCALAPPDATA")),
             lock_name: &name,
         };
         let control = Arc::new(Control::default());
@@ -286,7 +465,7 @@ fn clean_waits_for_the_windows_answer_before_compacting_wsl() {
             let _ = tx.lock().unwrap().send(e);
         });
         let out = std::thread::scope(|s| {
-            let worker = s.spawn(|| run(&env, Kind::Clean, &req(&["Wsl"]), &ui));
+            let worker = s.spawn(|| run(&env, Kind::Clean, &req(&["Wsl"]), &Picks::default(), &ui));
             loop {
                 match rx.recv_timeout(Duration::from_secs(20)).expect("no confirmation") {
                     Event::Confirm { title, details } => {
@@ -322,6 +501,7 @@ fn cancel_answers_a_pending_confirmation_with_no() {
     let env = RunEnv {
         sys: &sys,
         log_dir: logs.path().to_path_buf(),
+        rules_path: rules_path(&sys.env_dir("LOCALAPPDATA")),
         lock_name: &name,
     };
     let control = Arc::new(Control::default());
@@ -331,7 +511,15 @@ fn cancel_answers_a_pending_confirmation_with_no() {
         let _ = tx.lock().unwrap().send(e);
     });
     let out = std::thread::scope(|s| {
-        let worker = s.spawn(|| run(&env, Kind::Clean, &req(&["PreviousWindows", "RecycleBin"]), &ui));
+        let worker = s.spawn(|| {
+            run(
+                &env,
+                Kind::Clean,
+                &req(&["PreviousWindows", "RecycleBin"]),
+                &Picks::default(),
+                &ui,
+            )
+        });
         while !matches!(
             rx.recv_timeout(Duration::from_secs(20)).expect("no confirmation"),
             Event::Confirm { .. }
@@ -359,6 +547,7 @@ fn cancel_stops_a_scan_between_steps() {
     let env = RunEnv {
         sys: &sys,
         log_dir: logs.path().to_path_buf(),
+        rules_path: rules_path(&sys.env_dir("LOCALAPPDATA")),
         lock_name: &name,
     };
     let control = Arc::new(Control::default());
@@ -368,7 +557,7 @@ fn cancel_stops_a_scan_between_steps() {
             c2.cancel();
         }
     });
-    let out = run(&env, Kind::Scan, &Request::default(), &ui).unwrap();
+    let out = run(&env, Kind::Scan, &Request::default(), &Picks::default(), &ui).unwrap();
     assert!(out.report.cancelled);
     assert_eq!(steps_of(&out), vec!["Temp", "Dumps"]);
     let log = std::fs::read_to_string(&out.log_path).unwrap();
@@ -385,13 +574,22 @@ fn a_run_is_refused_while_another_holds_the_lock() {
     let env = RunEnv {
         sys: &sys,
         log_dir: logs.path().to_path_buf(),
+        rules_path: rules_path(&sys.env_dir("LOCALAPPDATA")),
         lock_name: &name,
     };
     // The mutex is re-entrant per thread, so the competing run must come from another thread.
     let r = std::thread::scope(|s| {
-        s.spawn(|| run(&env, Kind::Scan, &Request::default(), &TestUi::default()))
-            .join()
-            .unwrap()
+        s.spawn(|| {
+            run(
+                &env,
+                Kind::Scan,
+                &Request::default(),
+                &Picks::default(),
+                &TestUi::default(),
+            )
+        })
+        .join()
+        .unwrap()
     });
     assert!(r.unwrap_err().contains("already running"));
 }
@@ -446,6 +644,18 @@ fn events_serialize_with_a_type_tag_in_camel_case() {
         v,
         serde_json::json!({"type": "begin", "step": "Temp", "index": 0, "total": 24})
     );
+    // Picks fail closed: a misspelt key is an error, not "recycle every file".
+    let p: Picks =
+        serde_json::from_value(serde_json::json!({"downloads": ["C:\\d\\a.zip"], "rulesDigest": "abc"}))
+            .unwrap();
+    assert_eq!(p.downloads.unwrap().len(), 1);
+    assert_eq!(p.rules_digest.as_deref(), Some("abc"));
+    for bad in [
+        serde_json::json!({"download": []}),
+        serde_json::json!({"rules_digest": "abc"}),
+    ] {
+        assert!(serde_json::from_value::<Picks>(bad.clone()).is_err(), "{bad}");
+    }
     let r = serde_json::to_value(Request::default()).unwrap();
     for k in ["steps", "deepClean", "olderThanDays", "recycleOlderThanDays"] {
         assert!(r.get(k).is_some(), "{k}");

@@ -11,6 +11,7 @@ use pcclean_core::clock::format_local;
 use pcclean_core::elevation::{different_account, relaunch_elevated};
 use pcclean_core::instance::{self, LOCK_NAME};
 use pcclean_core::log::{FileLog, log_dir};
+use pcclean_core::rules::{self, rules_path};
 use pcclean_core::selection::parse_step_list;
 use pcclean_core::sys::Sys;
 use pcclean_core::sys_windows::WindowsSys;
@@ -116,6 +117,11 @@ fn run() -> i32 {
         deep_clean: cli.deep_clean,
         recycle_older_than_days: cli.recycle_older_than_days,
         run_start: SystemTime::now(),
+        browser_cache: cli.browser_cache,
+        app_cache: cli.app_cache,
+        thumbnails: cli.thumbnails,
+        custom_folders: cli.custom_folders,
+        ..Options::default()
     };
     // --json never relaunches: the JSON would go to the new elevated window, not to the caller.
     let mut no_elevate = cli.no_elevate || cli.json;
@@ -191,10 +197,17 @@ fn run() -> i32 {
         return 1;
     };
 
-    let Some(local) = sys.env("LOCALAPPDATA") else {
+    let Some(local) = sys.env("LOCALAPPDATA").map(PathBuf::from) else {
         return fail("LOCALAPPDATA is not set");
     };
-    let log = match FileLog::create(&log_dir(&PathBuf::from(local)), opts.apply, opts.run_start) {
+    let rules_file = rules_path(&local);
+    let loaded = rules::load(&rules_file);
+    for e in &loaded.errors {
+        eprintln!("{}", paint(colors, Color::Yellow, &format!("WARNING: {e}")));
+    }
+    let rules_digest = loaded.digest();
+    opts.rules = loaded.rules;
+    let log = match FileLog::create(&log_dir(&local), opts.apply, opts.run_start) {
         Ok(l) => l,
         Err(e) => return fail(&format!("Could not create the log: {e}")),
     };
@@ -219,6 +232,14 @@ fn run() -> i32 {
         "START mode={mode_text} admin={is_admin} args={}",
         raw.join(" ")
     ));
+    log.line(&format!(
+        "RULES {} in effect ({rules_digest}); file {}",
+        opts.rules.len(),
+        rules_file.display()
+    ));
+    for e in &loaded.errors {
+        log.line(&format!("RULES error: {e}"));
+    }
 
     let ctx = Ctx::new(&sys, &opts, &log, &ui);
     let report = engine::run(&ctx, &selection);

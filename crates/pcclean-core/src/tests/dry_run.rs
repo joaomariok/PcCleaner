@@ -1,9 +1,10 @@
-//! A dry run must never change anything: all 25 steps, every opt-in switched on, admin and not.
+//! A dry run must never change anything: every step, every opt-in switched on, admin and not.
 
 use std::fs;
 use std::path::Path;
 
 use crate::ctx::Options;
+use crate::rules::{self, Rule, rules_path};
 use crate::steps::STEP_NAMES;
 use crate::sys::{CmdOutput, Hive, RegValues};
 use crate::testing::{FakeSys, TestUi, junction, run_with, write_file};
@@ -92,6 +93,27 @@ pub(crate) fn rich_machine(t: &Path, admin: bool) -> FakeSys {
     .unwrap();
     write_file(&local.join(r"Claude-Data\vm.img"), 10, 0);
     write_file(&profile.join(r".ollama\models\m"), 10, 0);
+    // Folder rules: a browser cache (two profiles, cookies next to it), an app cache, the thumbnail
+    // cache, and a custom folder in rules.json.
+    let chrome = local.join(r"Google\Chrome\User Data");
+    write_file(&chrome.join(r"Default\Cache\Cache_Data\f_000001"), 10, 0);
+    write_file(&chrome.join(r"Profile 1\Code Cache\js\index"), 10, 0);
+    write_file(&chrome.join(r"Default\Cookies"), 10, 0);
+    write_file(
+        &sys.env_dir("APPDATA").join(r"discord\Cache\Cache_Data\data_0"),
+        10,
+        0,
+    );
+    let explorer = local.join(r"Microsoft\Windows\Explorer");
+    write_file(&explorer.join("thumbcache_96.db"), 10, 0);
+    write_file(&explorer.join("iconcache_16.db"), 10, 0);
+    write_file(&t.join(r"custom\build\old.obj"), 10, 0);
+    let rules_file = rules_path(&local);
+    fs::create_dir_all(rules_file.parent().unwrap()).unwrap();
+    let custom = serde_json::json!({"rules": [
+        {"id": "builds", "name": "Old builds", "paths": [t.join("custom")]}
+    ]});
+    fs::write(&rules_file, custom.to_string()).unwrap();
     sys.running_services = ["wuauserv".to_string(), "bits".to_string()].into();
 
     let cache_text = cache.display().to_string();
@@ -116,7 +138,14 @@ pub(crate) fn rich_machine(t: &Path, admin: bool) -> FakeSys {
     sys
 }
 
-fn every_opt_in() -> Options {
+/// The rules the rich machine's rules.json gives (built-in plus its custom folder).
+pub(crate) fn machine_rules(sys: &FakeSys) -> Vec<Rule> {
+    let loaded = rules::load(&rules_path(&sys.env_dir("LOCALAPPDATA")));
+    assert!(loaded.errors.is_empty(), "{:?}", loaded.errors);
+    loaded.rules
+}
+
+fn every_opt_in(sys: &FakeSys) -> Options {
     Options {
         apply: false,
         downloads: true,
@@ -124,6 +153,11 @@ fn every_opt_in() -> Options {
         remove_previous_windows: true,
         compact_wsl: true,
         deep_clean: true,
+        browser_cache: true,
+        app_cache: true,
+        thumbnails: true,
+        custom_folders: true,
+        rules: machine_rules(sys),
         ..Options::default()
     }
 }
@@ -134,7 +168,7 @@ fn dry_run_changes_nothing_with_every_step_and_opt_in() {
         let t = tempfile::tempdir().unwrap();
         let sys = rich_machine(t.path(), admin);
         let ui = TestUi::answering(true);
-        let run = run_with(&sys, &every_opt_in(), &ui, &STEP_NAMES);
+        let run = run_with(&sys, &every_opt_in(&sys), &ui, &STEP_NAMES);
         assert_eq!(
             sys.change_log(),
             Vec::<String>::new(),
@@ -183,6 +217,7 @@ fn dry_run_changes_nothing_with_every_step_and_opt_in() {
         // Every file is still there.
         assert!(sys.env_dir("TEMP").join("old.tmp").exists());
         assert!(sys.downloads.clone().unwrap().join("old.zip").exists());
+        assert!(t.path().join(r"custom\build\old.obj").exists());
     }
 }
 
@@ -207,6 +242,7 @@ fn apply_with_opt_ins_off_leaves_their_targets_alone() {
     let sys = rich_machine(t.path(), true);
     let opts = Options {
         apply: true,
+        rules: machine_rules(&sys),
         ..Options::default()
     };
     let ui = TestUi::answering(true);
@@ -239,6 +275,10 @@ fn apply_with_opt_ins_off_leaves_their_targets_alone() {
         profile.join(r".cargo\registry\cache\i\c.crate"),
         sys.downloads.clone().unwrap().join("old.zip"),
         local.join(r"Claude-Data\vm.img"),
+        local.join(r"Google\Chrome\User Data\Default\Cache\Cache_Data\f_000001"),
+        sys.env_dir("APPDATA").join(r"discord\Cache\Cache_Data\data_0"),
+        local.join(r"Microsoft\Windows\Explorer\thumbcache_96.db"),
+        t.path().join(r"custom\build\old.obj"),
     ] {
         assert!(
             kept.exists(),

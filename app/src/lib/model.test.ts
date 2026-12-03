@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Outcome, Presets, Request, Row, StepInfo } from "./api";
 import {
   STEP_LABELS,
+  ageDays,
   applyPreset,
   cleanBlocker,
   cleanSummary,
@@ -11,6 +12,9 @@ import {
   formatSize,
   groupRows,
   matchPreset,
+  pickedDownloads,
+  presetFreeSteps,
+  relativeTo,
   replaceStepRows,
   reportRows,
   requestError,
@@ -21,17 +25,22 @@ import {
 
 const NAMES = [
   "Temp", "Dumps", "WindowsUpdate", "DeliveryOptimization", "Npm", "Pnpm", "Pip", "Yarn", "Bun",
-  "Go", "Conda", "Cargo", "NuGet", "VSCode", "Ipch", "Scoop", "Uv", "CapCut", "Downloads",
+  "Go", "Conda", "Cargo", "NuGet", "VSCode", "Ipch", "Scoop", "Uv", "CapCut", "BrowserCache", "AppCache",
+  "Thumbnails", "CustomFolders", "Downloads",
   "ShaderCache", "PreviousWindows", "Wsl", "Dism", "RecycleBin", "Report",
 ];
 const ADMIN = ["WindowsUpdate", "DeliveryOptimization", "PreviousWindows", "Wsl", "Dism"];
-const OPT_IN = ["Downloads", "ShaderCache", "PreviousWindows", "Wsl"];
+const OPT_IN = [
+  "BrowserCache", "AppCache", "Thumbnails", "CustomFolders", "Downloads", "ShaderCache", "PreviousWindows", "Wsl",
+];
+const FREE = ["CustomFolders"];
 const STEPS: StepInfo[] = NAMES.map((name) => ({
   name,
   admin: ADMIN.includes(name),
   optIn: OPT_IN.includes(name),
   onDemand: name === "Dism",
   reportOnly: name === "Report",
+  presetFree: FREE.includes(name),
 }));
 
 function row(step: string, category: string, found: number | null, extra: Partial<Row> = {}): Row {
@@ -49,7 +58,7 @@ const standard = NAMES.filter((n) => n !== "Report" && !OPT_IN.includes(n));
 const PRESETS: Presets = {
   quick: req(standard.filter((n) => !ADMIN.includes(n))),
   standard: req(standard),
-  deep: req([...standard, "ShaderCache"], { deepClean: true }),
+  deep: req([...standard, "BrowserCache", "AppCache", "Thumbnails", "ShaderCache"], { deepClean: true }),
 };
 
 describe("labels", () => {
@@ -127,18 +136,30 @@ describe("grouping", () => {
 
 describe("presets", () => {
   it("recognises presets by ticks and deep clean, whatever the order or ages", () => {
-    expect(matchPreset(PRESETS.standard, PRESETS)).toBe("standard");
-    expect(matchPreset(req([...PRESETS.quick.steps].reverse(), { olderThanDays: 30 }), PRESETS)).toBe("quick");
-    expect(matchPreset(PRESETS.deep, PRESETS)).toBe("deep");
-    expect(matchPreset({ ...PRESETS.deep, deepClean: false }, PRESETS)).toBe("custom");
-    expect(matchPreset(toggleStep(PRESETS.standard, "Downloads", true), PRESETS)).toBe("custom");
+    expect(matchPreset(PRESETS.standard, PRESETS, FREE)).toBe("standard");
+    expect(matchPreset(req([...PRESETS.quick.steps].reverse(), { olderThanDays: 30 }), PRESETS, FREE)).toBe("quick");
+    expect(matchPreset(PRESETS.deep, PRESETS, FREE)).toBe("deep");
+    expect(matchPreset({ ...PRESETS.deep, deepClean: false }, PRESETS, FREE)).toBe("custom");
+    expect(matchPreset(toggleStep(PRESETS.standard, "Downloads", true), PRESETS, FREE)).toBe("custom");
   });
 
   it("applying a preset keeps the ages", () => {
-    const r = applyPreset(req(["Temp"], { olderThanDays: 30, recycleOlderThanDays: 7 }), PRESETS.deep);
+    const r = applyPreset(req(["Temp"], { olderThanDays: 30, recycleOlderThanDays: 7 }), PRESETS.deep, FREE);
     expect(r.steps).toEqual(PRESETS.deep.steps);
     expect(r.steps).not.toBe(PRESETS.deep.steps);
     expect([r.deepClean, r.olderThanDays, r.recycleOlderThanDays]).toEqual([true, 30, 7]);
+  });
+
+  it("leaves the custom folders tick alone, both ways", () => {
+    expect(presetFreeSteps(STEPS)).toEqual(["CustomFolders"]);
+    const mine = toggleStep(PRESETS.quick, "CustomFolders", true);
+    expect(matchPreset(mine, PRESETS, FREE)).toBe("quick");
+    const deep = applyPreset(mine, PRESETS.deep, FREE);
+    expect(deep.steps).toContain("CustomFolders");
+    expect(matchPreset(deep, PRESETS, FREE)).toBe("deep");
+    const standard = applyPreset(PRESETS.deep, PRESETS.standard, FREE);
+    expect(standard.steps).not.toContain("CustomFolders");
+    expect(standard.steps).not.toContain("BrowserCache");
   });
 
   it("toggles one step", () => {
@@ -159,18 +180,20 @@ describe("options", () => {
     expect(requestError(req([], { recycleOlderThanDays: 0 }))).toBeNull();
   });
 
-  it("offers Clean only after a complete scan made with the current options", () => {
+  it("offers Clean only after a complete scan made with the current options and rules", () => {
     const a = req(["Temp", "Downloads"]);
     const scanned = (cancelled: boolean): Outcome => ({
       kind: "scan", admin: false, logPath: "x.log", totals: { foundBytes: 0, freedBytes: 0 },
       report: { apply: false, rows: [], downloads: [], freeBefore: {}, freeAfter: {}, notRun: [], cancelled },
+      rulesDigest: "d", ruleErrors: [],
     });
-    expect(cleanBlocker(null, null, a)).toMatch(/Scan first/);
-    expect(cleanBlocker(scanned(true), a, a)).toMatch(/cancelled/);
-    expect(cleanBlocker(scanned(false), a, { ...a, olderThanDays: 7 })).toMatch(/Options changed/);
-    expect(cleanBlocker(scanned(false), a, { ...a, deepClean: true })).toMatch(/Options changed/);
-    expect(cleanBlocker(scanned(false), a, toggleStep(a, "Npm", true))).toBeNull();
-    expect(cleanBlocker(scanned(false), a, a)).toBeNull();
+    expect(cleanBlocker(null, null, a, false)).toMatch(/Scan first/);
+    expect(cleanBlocker(scanned(true), a, a, false)).toMatch(/cancelled/);
+    expect(cleanBlocker(scanned(false), a, { ...a, olderThanDays: 7 }, false)).toMatch(/Options changed/);
+    expect(cleanBlocker(scanned(false), a, { ...a, deepClean: true }, false)).toMatch(/Options changed/);
+    expect(cleanBlocker(scanned(false), a, a, true)).toMatch(/Custom folders changed/);
+    expect(cleanBlocker(scanned(false), a, toggleStep(a, "Npm", true), false)).toBeNull();
+    expect(cleanBlocker(scanned(false), a, a, false)).toBeNull();
   });
 
   it("marks a scan stale when an option that changes sizes changed", () => {
@@ -186,11 +209,16 @@ describe("options", () => {
 describe("cleanSummary", () => {
   const rows = [
     row("Temp", "User temp (>2 days)", 100),
+    row("BrowserCache", "Chrome cache", 40, { mode: "opt-in", note: "chrome is running: close it before cleaning" }),
+    row("BrowserCache", "Edge cache", 20, { mode: "opt-in" }),
+    row("CustomFolders", "Old builds", 7, { mode: "opt-in", folders: ["D:\\b"] }),
+    row("CustomFolders", "Gone", null, { mode: "opt-in", note: "folder not found" }),
     row("Downloads", "Downloads (>90 days)", 3000, { mode: "opt-in", noTotal: true }),
     row("Wsl", "WSL disk compaction", 5000, { mode: "opt-in", noTotal: true }),
   ];
   const scan: Outcome = {
     kind: "scan", admin: false, logPath: "x.log", totals: { foundBytes: 0, freedBytes: 0 },
+    rulesDigest: "d", ruleErrors: [],
     report: {
       apply: false, rows, freeBefore: {}, freeAfter: {}, notRun: [], cancelled: false,
       downloads: [
@@ -199,21 +227,58 @@ describe("cleanSummary", () => {
       ],
     },
   };
+  const none = new Set<string>();
 
   it("lists what will happen, the Downloads files, admin skips and later questions", () => {
     const r = req(["Temp", "Downloads", "Wsl", "Report"]);
-    const user = cleanSummary(r, STEPS, rows, scan, false);
+    const user = cleanSummary(r, STEPS, rows, scan, false, none);
     expect(user.labels).toEqual(["Temporary files", "Old Downloads", "WSL disk compaction"]);
     expect(user.bytes).toBe(100);
     expect(user.downloads).toEqual({
-      count: 2, bytes: 3000, largest: ["2 KB  C:\\d\\big.iso", "1 KB  C:\\d\\small.zip"],
+      count: 2, bytes: 3000, largest: ["2 KB  C:\\d\\big.iso", "1 KB  C:\\d\\small.zip"], unticked: 0,
     });
     expect(user.adminSkipped).toEqual(["WSL disk compaction"]);
     expect(user.asks).toEqual([]);
-    const admin = cleanSummary(r, STEPS, rows, scan, true);
+    expect([user.customFolders, user.running]).toEqual([[], []]);
+    const admin = cleanSummary(r, STEPS, rows, scan, true, none);
     expect(admin.adminSkipped).toEqual([]);
     expect(admin.asks).toEqual(["WSL disk compaction"]);
-    expect(cleanSummary(req(["Temp"]), STEPS, rows, scan, true).downloads).toBeNull();
+    expect(cleanSummary(req(["Temp"]), STEPS, rows, scan, true, none).downloads).toBeNull();
+  });
+
+  it("counts only the ticked Downloads files", () => {
+    const s = cleanSummary(req(["Downloads"]), STEPS, rows, scan, false, new Set(["C:\\d\\big.iso"]));
+    expect(s.downloads).toEqual({ count: 1, bytes: 1000, largest: ["1 KB  C:\\d\\small.zip"], unticked: 1 });
+  });
+
+  it("names the custom folders deleted for good and the apps that are still open", () => {
+    const s = cleanSummary(req(["BrowserCache", "CustomFolders"]), STEPS, rows, scan, false, none);
+    expect(s.labels).toEqual(["Browser caches", "Custom folders"]);
+    expect(s.bytes).toBe(67);
+    expect(s.customFolders).toEqual(["Old builds"]);
+    expect(s.running).toEqual(["Chrome cache"]);
+    expect(cleanSummary(req(["Temp"]), STEPS, rows, scan, false, none).running).toEqual([]);
+  });
+});
+
+describe("Downloads list", () => {
+  const files = [
+    { path: "C:\\Users\\me\\Downloads\\a.iso", bytes: 3, ageUnix: 0 },
+    { path: "C:\\Users\\me\\Downloads\\sub\\b.zip", bytes: 2, ageUnix: 0 },
+  ];
+
+  it("picks every file not unticked", () => {
+    expect(pickedDownloads(files, new Set())).toEqual(files);
+    expect(pickedDownloads(files, new Set([files[0].path]))).toEqual([files[1]]);
+  });
+
+  it("shows paths relative to the Downloads folder and ages in days", () => {
+    expect(relativeTo(files[1].path, "C:\\Users\\me\\downloads")).toBe("sub\\b.zip");
+    expect(relativeTo(files[1].path, "C:\\Users\\me\\Downloads\\")).toBe("sub\\b.zip");
+    expect(relativeTo("D:\\x.txt", "C:\\Users\\me\\Downloads")).toBe("D:\\x.txt");
+    expect(relativeTo("D:\\x.txt", null)).toBe("D:\\x.txt");
+    expect(ageDays(0, 3 * 86_400_000 + 5)).toBe(3);
+    expect(ageDays(100, 0)).toBe(0);
   });
 });
 

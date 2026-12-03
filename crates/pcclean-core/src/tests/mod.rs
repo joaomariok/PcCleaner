@@ -3,6 +3,7 @@
 mod dry_run;
 mod fs;
 mod real_sys;
+mod rules;
 mod session;
 mod settings;
 mod steps;

@@ -16,13 +16,25 @@ use crate::engine;
 use crate::instance;
 use crate::log::FileLog;
 use crate::report::{Report, Row, Totals};
+use crate::rules::{self, CUSTOM_STEP};
 use crate::selection::{Preset, Selection};
 use crate::steps::{ADMIN_STEPS, STEP_NAMES};
 use crate::sys::Sys;
 use crate::util::format_gb;
 
 /// Steps that only clean when ticked; a preset never ticks Downloads, PreviousWindows or Wsl.
-pub const OPT_IN_STEPS: [&str; 4] = ["Downloads", "ShaderCache", "PreviousWindows", "Wsl"];
+pub const OPT_IN_STEPS: [&str; 8] = [
+    "BrowserCache",
+    "AppCache",
+    "Thumbnails",
+    CUSTOM_STEP,
+    "Downloads",
+    "ShaderCache",
+    "PreviousWindows",
+    "Wsl",
+];
+/// The user's own folders: a preset neither ticks nor unticks this step.
+pub const PRESET_FREE_STEP: &str = CUSTOM_STEP;
 /// Slow (minutes); measured only when the user asks, never by a scan.
 pub const ON_DEMAND_STEP: &str = "Dism";
 /// Measured by every scan, never cleaned.
@@ -96,6 +108,11 @@ impl Request {
             deep_clean: self.deep_clean,
             recycle_older_than_days: self.recycle_older_than_days,
             run_start,
+            browser_cache: on("BrowserCache"),
+            app_cache: on("AppCache"),
+            thumbnails: on("Thumbnails"),
+            custom_folders: on(CUSTOM_STEP),
+            ..Options::default()
         }
     }
 
@@ -124,6 +141,10 @@ pub fn preset_request(preset: Preset) -> Request {
         "ShaderCache" => opts.shader_cache,
         "PreviousWindows" => opts.remove_previous_windows,
         "Wsl" => opts.compact_wsl,
+        "BrowserCache" => opts.browser_cache,
+        "AppCache" => opts.app_cache,
+        "Thumbnails" => opts.thumbnails,
+        CUSTOM_STEP => opts.custom_folders,
         _ => true,
     };
     Request {
@@ -147,6 +168,8 @@ pub struct StepInfo {
     pub opt_in: bool,
     pub on_demand: bool,
     pub report_only: bool,
+    /// Presets leave this step's tick as it is (the user's custom folders).
+    pub preset_free: bool,
 }
 
 pub fn step_infos() -> Vec<StepInfo> {
@@ -158,6 +181,7 @@ pub fn step_infos() -> Vec<StepInfo> {
             opt_in: OPT_IN_STEPS.contains(&name),
             on_demand: name == ON_DEMAND_STEP,
             report_only: name == REPORT_STEP,
+            preset_free: name == PRESET_FREE_STEP,
         })
         .collect()
 }
@@ -305,11 +329,23 @@ impl Ui for EventUi {
     }
 }
 
-/// Where a run happens: the machine, the log folder and the single-instance lock's name.
+/// Where a run happens: the machine, the log folder, the rules file and the single-instance lock's name.
 pub struct RunEnv<'a> {
     pub sys: &'a dyn Sys,
     pub log_dir: PathBuf,
+    pub rules_path: PathBuf,
     pub lock_name: &'a str,
+}
+
+/// What a clean takes from the scan it follows. Not part of [`Request`], so never saved. Unknown keys
+/// are an error: a misspelt key must not turn into "recycle every file".
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct Picks {
+    /// Downloads files left ticked; `None` = every file still listed.
+    pub downloads: Option<Vec<PathBuf>>,
+    /// [`Outcome::rules_digest`] of that scan: the clean refuses to run if the rules changed since.
+    pub rules_digest: Option<String>,
 }
 
 /// Result of a run, for the window.
@@ -321,15 +357,32 @@ pub struct Outcome {
     pub totals: Totals,
     pub admin: bool,
     pub log_path: PathBuf,
+    /// Fingerprint of the folder rules this run used.
+    pub rules_digest: String,
+    /// Problems in rules.json (the run used the rest).
+    pub rule_errors: Vec<String>,
 }
 
 /// Runs a scan, analysis or clean on the calling thread. The single-instance lock is taken and
 /// released on this thread (a mutex is owned by the thread that acquired it).
-pub fn run(env: &RunEnv, kind: Kind, req: &Request, ui: &dyn Ui) -> Result<Outcome, String> {
+pub fn run(env: &RunEnv, kind: Kind, req: &Request, picks: &Picks, ui: &dyn Ui) -> Result<Outcome, String> {
     req.validate()?;
     let selection = req.selection(kind)?;
     let apply = kind == Kind::Clean;
-    let opts = req.options(apply, env.sys.now());
+    let mut opts = req.options(apply, env.sys.now());
+    let loaded = rules::load(&env.rules_path);
+    let rules_digest = loaded.digest();
+    if apply && picks.rules_digest.as_ref().is_some_and(|d| *d != rules_digest) {
+        return Err(
+            "The folder rules changed since the last scan (rules.json was edited). Scan again before \
+             cleaning. Nothing was done."
+                .into(),
+        );
+    }
+    opts.rules = loaded.rules;
+    if apply {
+        opts.downloads_picked = picks.downloads.clone();
+    }
     let Some(lock) = instance::acquire(env.lock_name) else {
         return Err("PcClean is already running in another window. Nothing was done.".into());
     };
@@ -348,6 +401,14 @@ pub fn run(env: &RunEnv, kind: Kind, req: &Request, ui: &dyn Ui) -> Result<Outco
         req.older_than_days,
         req.recycle_older_than_days
     ));
+    log.line(&format!(
+        "RULES {} in effect ({rules_digest}); {}",
+        opts.rules.len(),
+        rules_file_note(&env.rules_path, opts.downloads_picked.as_ref().map(Vec::len))
+    ));
+    for e in &loaded.errors {
+        log.line(&format!("RULES error: {e}"));
+    }
     let ctx = Ctx::new(env.sys, &opts, &log, ui);
     let report = engine::run(&ctx, &selection);
     let totals = report.totals();
@@ -368,7 +429,17 @@ pub fn run(env: &RunEnv, kind: Kind, req: &Request, ui: &dyn Ui) -> Result<Outco
         totals,
         admin,
         log_path: log.path().to_path_buf(),
+        rules_digest,
+        rule_errors: loaded.errors,
     })
+}
+
+fn rules_file_note(path: &std::path::Path, picked: Option<usize>) -> String {
+    let file = format!("file {}", path.display());
+    match picked {
+        Some(n) => format!("{file}; {n} Downloads files picked"),
+        None => file,
+    }
 }
 
 struct Quiet;

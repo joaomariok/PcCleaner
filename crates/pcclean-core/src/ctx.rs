@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
+use crate::rules::Rule;
 use crate::sys::{CmdOutput, Drive, Hive, RegValues, Sys};
 use crate::util::wildcard_match;
 
@@ -29,6 +30,16 @@ pub struct Options {
     pub recycle_older_than_days: u32,
     /// When this run started; Recycle Bin items deleted after it are always kept.
     pub run_start: SystemTime,
+    /// Opt-ins of the rule steps (browser caches, app caches, thumbnails, custom folders).
+    pub browser_cache: bool,
+    pub app_cache: bool,
+    pub thumbnails: bool,
+    pub custom_folders: bool,
+    /// Folder rules in effect (built-in plus rules.json); see [`crate::rules::load`].
+    pub rules: Vec<Rule>,
+    /// Downloads files the user kept ticked; `None` = every listed file. A clean recycles only files
+    /// that are both picked and still listed.
+    pub downloads_picked: Option<Vec<PathBuf>>,
 }
 
 impl Default for Options {
@@ -43,6 +54,12 @@ impl Default for Options {
             deep_clean: false,
             recycle_older_than_days: 0,
             run_start: SystemTime::now(),
+            browser_cache: false,
+            app_cache: false,
+            thumbnails: false,
+            custom_folders: false,
+            rules: Vec::new(),
+            downloads_picked: None,
         }
     }
 }

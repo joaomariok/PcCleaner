@@ -105,7 +105,9 @@ foreach ($l in Get-Content -LiteralPath $scriptLog.FullName -Encoding UTF8) {
 Wait-ServicingIdle
 Write-Host '== pcclean-cli dry run' -ForegroundColor Cyan
 $cliArgs = @('--no-elevate', '--json') + $cliExtra
+# The folder-rule steps are new in the app; the script has no rows to compare them with.
 if ($onlyText) { $cliArgs += @('--only', $onlyText) }
+else { $cliArgs += @('--skip', 'BrowserCache,AppCache,Thumbnails,CustomFolders') }
 $json = (& $cli @cliArgs 2>$null) -join "`n" | ConvertFrom-Json
 if (-not $json) { throw "pcclean-cli produced no JSON (exit $LASTEXITCODE)" }
 function Format-GB($Bytes) {

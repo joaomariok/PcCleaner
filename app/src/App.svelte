@@ -1,15 +1,21 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
 
   import {
     api,
+    type CustomFolder,
     type Kind,
     type Outcome,
+    type Picks,
     type Request,
     type Row,
+    type RulesView,
     type RunEvent,
     type Startup,
   } from "./lib/api";
+  import CustomFolders from "./lib/CustomFolders.svelte";
+  import DownloadsList from "./lib/DownloadsList.svelte";
   import Modal from "./lib/Modal.svelte";
   import Results from "./lib/Results.svelte";
   import {
@@ -21,6 +27,8 @@
     groupRows,
     label,
     matchPreset,
+    pickedDownloads,
+    presetFreeSteps,
     replaceStepRows,
     reportRows,
     requestError,
@@ -46,7 +54,10 @@
   const PRESET_TEXT: Record<(typeof PRESET_NAMES)[number], [string, string]> = {
     quick: ["Quick", "Default categories without admin steps or DISM: no UAC prompt"],
     standard: ["Standard", "The default categories (like the original script)"],
-    deep: ["Deep", "Standard plus GPU shader caches and the deep uv / Cargo clean"],
+    deep: [
+      "Deep",
+      "Standard plus GPU shader caches, browser, app and thumbnail caches, and the deep uv / Cargo clean",
+    ],
   };
 
   let boot = $state<Startup | null>(null);
@@ -62,6 +73,13 @@
   let error = $state<string | null>(null);
   let info = $state<string | null>(null);
   let closing = $state(false);
+  let rulesView = $state<RulesView | null>(null);
+  /** The custom folders were saved after the last scan. */
+  let rulesEdited = $state(false);
+  let editing = $state(false);
+  let showFiles = $state(false);
+  /** Downloads files the user unticked since the last scan (everything else is recycled). */
+  const unticked = new SvelteSet<string>();
 
   const order = $derived(boot ? boot.steps.map((s) => s.name) : []);
   const admin = $derived(boot?.admin ?? false);
@@ -69,10 +87,12 @@
   const ticked = $derived(new Set(request.steps));
   const groups = $derived(boot ? groupRows(boot.steps, rows) : []);
   const reportOnly = $derived(reportRows(rows));
-  const preset = $derived<PresetName>(boot ? matchPreset(request, boot.presets) : "custom");
+  const free = $derived(boot ? presetFreeSteps(boot.steps) : []);
+  const preset = $derived<PresetName>(boot ? matchPreset(request, boot.presets, free) : "custom");
   const optionError = $derived(requestError(request));
   const stale = $derived(scanIsStale(scannedWith, request));
-  const blocker = $derived(cleanBlocker(scan, scannedWith, request));
+  const blocker = $derived(cleanBlocker(scan, scannedWith, request, rulesEdited));
+  const downloadsDir = $derived(rows.find((r) => r.step === "Downloads")?.folders[0] ?? null);
   const selected = $derived(selectedBytes(rows, ticked));
   const tickedCount = $derived(
     boot ? boot.steps.filter((s) => !s.reportOnly && ticked.has(s.name)).length : 0,
@@ -85,6 +105,7 @@
       .startup()
       .then((s) => {
         boot = s;
+        rulesView = s.rules;
         request = s.settings.selection;
         lastSaved = JSON.stringify(s.settings.selection);
         drives = s.drives;
@@ -140,13 +161,24 @@
     const req = $state.snapshot(request);
     busy = { kind, step: null, done: 0, total: 0, text: "Starting…", notice: null, cancelling: false };
     const dism = () => rows.filter((r) => r.step === "Dism");
+    // A clean recycles only the Downloads files still ticked, and only with the rules its scan saw.
+    const picks: Picks | null =
+      kind === "clean" && scan
+        ? {
+            downloads: pickedDownloads(scan.report.downloads, unticked).map((f) => f.path),
+            rulesDigest: scan.rulesDigest,
+          }
+        : null;
     if (kind === "scan") rows = dism();
     try {
-      const out = await api.run(kind, req, onEvent);
+      const out = await api.run(kind, req, picks, onEvent);
       if (kind === "scan") {
         scan = out;
         scannedWith = req;
+        rulesEdited = false;
+        unticked.clear();
         rows = replaceStepRows(out.report.rows, "Dism", dism(), order);
+        rulesView = await api.rulesView();
       } else if (kind === "analyze") {
         rows = replaceStepRows(rows, "Dism", out.report.rows, order);
       } else {
@@ -164,7 +196,38 @@
 
   function reviewClean() {
     if (!boot || blocker) return;
-    summary = cleanSummary($state.snapshot(request), boot.steps, rows, scan, admin);
+    summary = cleanSummary($state.snapshot(request), boot.steps, rows, scan, admin, unticked);
+  }
+
+  async function openEditor() {
+    error = null;
+    try {
+      rulesView = await api.rulesView();
+      editing = true;
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
+  async function saveFolders(folders: CustomFolder[]) {
+    rulesView = await api.saveCustomFolders(folders);
+    // The sizes on screen were measured with the old folders.
+    if (scan) rulesEdited = true;
+    editing = false;
+  }
+
+  function openRulesFile() {
+    api.openRulesFile().catch((e) => (error = String(e)));
+  }
+
+  function toggleFile(path: string, on: boolean) {
+    if (on) unticked.delete(path);
+    else unticked.add(path);
+  }
+
+  function setAllFiles(on: boolean) {
+    if (on) unticked.clear();
+    else for (const f of scan?.report.downloads ?? []) unticked.add(f.path);
   }
 
   function confirmClean() {
@@ -207,6 +270,7 @@
     if (e.key !== "Escape") return;
     if (ask) answerAsk(false);
     else if (summary) summary = null;
+    else if (editing) editing = false;
   }
 </script>
 
@@ -221,6 +285,9 @@
       {:else if boot}
         <button class="link" onclick={restartAdmin} disabled={locked}>Restart as admin</button>
       {/if}
+      {#if boot}
+        <button class="link" onclick={openEditor} disabled={locked}>Custom folders…</button>
+      {/if}
     </div>
     <div class="drives">
       {#each Object.entries(drives) as [drive, free] (drive)}
@@ -233,6 +300,14 @@
   {#if closing}<div class="banner warn">Stopping… PcClean closes when the current step finishes.</div>{/if}
   {#if error}<div class="banner error">{error}</div>{/if}
   {#if info}<div class="banner info">{info}</div>{/if}
+  {#if rulesView?.errors.length}
+    <div class="banner warn rules-errors">
+      <div>
+        {#each rulesView.errors as e, i (i)}<div>{e}</div>{/each}
+      </div>
+      <button class="link" onclick={openRulesFile}>Open rules.json</button>
+    </div>
+  {/if}
 
   {#if cleaned && boot}
     <main>
@@ -246,7 +321,7 @@
             class:active={preset === name}
             title={PRESET_TEXT[name][1]}
             disabled={locked}
-            onclick={() => (request = applyPreset(request, boot!.presets[name]))}>{PRESET_TEXT[name][0]}</button
+            onclick={() => (request = applyPreset(request, boot!.presets[name], free))}>{PRESET_TEXT[name][0]}</button
           >
         {/each}
         <span class="custom" class:active={preset === "custom"}>Custom</span>
@@ -299,8 +374,27 @@
                   {#if g.rows.length > 1}<span class="row-size">{formatSize(r.foundBytes)}</span>{/if}
                 </div>
               {/each}
-              {#if name === "Downloads" && scan}
-                <div class="row"><span class="note">{scan.report.downloads.length} files found</span></div>
+              {#if name === "Downloads" && scan && scan.report.downloads.length}
+                {@const files = scan.report.downloads}
+                <div class="row">
+                  <button class="link small" onclick={() => (showFiles = !showFiles)}>
+                    {showFiles ? "Hide files" : `Show ${files.length} files`}
+                  </button>
+                  {#if unticked.size}<span class="note">{unticked.size} unticked: kept</span>{/if}
+                </div>
+                {#if showFiles}
+                  <DownloadsList
+                    {files}
+                    {unticked}
+                    dir={downloadsDir}
+                    disabled={locked}
+                    onToggle={toggleFile}
+                    onAll={setAllFiles}
+                  />
+                {/if}
+              {/if}
+              {#if name === "CustomFolders" && scan && g.rows.length === 0}
+                <div class="row"><span class="note">No custom folders yet.</span></div>
               {/if}
               {#if g.info.onDemand && g.rows.length === 0}
                 <div class="row"><span class="note">Not analyzed yet</span></div>
@@ -308,6 +402,12 @@
             </div>
             <div class="size">{formatSize(g.found)}</div>
             <div class="act">
+              {#if name === "CustomFolders"}
+                <button onclick={openEditor} disabled={locked}>Edit…</button>
+              {/if}
+              {#if name === "Downloads" && downloadsDir}
+                <button onclick={() => openPath(downloadsDir)} title={downloadsDir}>Open folder</button>
+              {/if}
               {#if g.info.onDemand}
                 <button
                   onclick={() => start("analyze")}
@@ -387,7 +487,18 @@
           <b>Old Downloads:</b>
           {s.downloads.count} files ({formatSize(s.downloads.bytes)}) older than {request.olderThanDays} days will be
           moved to the Recycle Bin.
+          {#if s.downloads.unticked}{s.downloads.unticked} unticked files are kept.{/if}
           {#if s.downloads.largest.length}<pre class="details">{s.downloads.largest.join("\n")}</pre>{/if}
+        </div>
+      {/if}
+      {#if s.customFolders.length}
+        <div class="banner warn">
+          <b>Deleted for good</b> (not to the Recycle Bin): the files in {s.customFolders.join(", ")}.
+        </div>
+      {/if}
+      {#if s.running.length}
+        <div class="banner warn">
+          Open when scanned, so skipped unless you close them first: {s.running.join(", ")}.
         </div>
       {/if}
       {#if s.adminSkipped.length}
@@ -403,6 +514,10 @@
       <button class="primary danger" onclick={confirmClean}>Clean</button>
     {/snippet}
   </Modal>
+{/if}
+
+{#if editing && rulesView}
+  <CustomFolders view={rulesView} onSave={saveFolders} onClose={() => (editing = false)} onOpenFile={openRulesFile} />
 {/if}
 
 {#if ask}

@@ -10,6 +10,10 @@ pub struct Cli {
     pub compact_wsl: bool,
     pub deep_clean: bool,
     pub recycle_older_than_days: u32,
+    pub browser_cache: bool,
+    pub app_cache: bool,
+    pub thumbnails: bool,
+    pub custom_folders: bool,
     pub no_elevate: bool,
     pub skip: Vec<String>,
     pub only: Vec<String>,
@@ -32,7 +36,13 @@ Usage: pcclean-cli [options]
   --apply                       Actually delete (default: dry run).
   --preset quick|standard|deep  quick: no admin steps, no DISM (no UAC prompt).
                                 standard: the default categories.
-                                deep: standard + --deep-clean + --shader-cache.
+                                deep: standard + --deep-clean + --shader-cache + --browser-cache
+                                + --app-cache + --thumbnails.
+  --browser-cache               Opt-in: Chrome, Edge, Brave and Firefox caches (never cookies or logins).
+  --app-cache                   Opt-in: Discord, Slack and Teams caches.
+  --thumbnails                  Opt-in: the Windows thumbnail cache.
+  --custom-folders              Opt-in: your custom folders from rules.json (deleted permanently).
+                                A browser or app that is running is skipped.
   --downloads                   Opt-in: move Downloads files older than --older-than-days to the Recycle Bin.
   --older-than-days N           Age threshold for --downloads (1-3650, default 90).
   --shader-cache                Opt-in: clear NVIDIA/AMD/Intel/DirectX shader caches.
@@ -49,7 +59,9 @@ Usage: pcclean-cli [options]
   --help                        Show this help.
 
 Step names: Temp, Dumps, WindowsUpdate, DeliveryOptimization, Npm, Pnpm, Pip, Yarn, Bun, Go, Conda, Cargo,
-NuGet, VSCode, Ipch, Scoop, Uv, CapCut, Downloads, ShaderCache, PreviousWindows, Wsl, Dism, RecycleBin, Report.
+NuGet, VSCode, Ipch, Scoop, Uv, CapCut, BrowserCache, AppCache, Thumbnails, CustomFolders, Downloads,
+ShaderCache, PreviousWindows, Wsl, Dism, RecycleBin, Report.
+Rules: %LOCALAPPDATA%\\PcClean\\rules.json (custom folders; replace or switch off a built-in rule by id).
 Logs: %LOCALAPPDATA%\\PcClean\\logs (the last 20 are kept).";
 
 fn number(flag: &str, value: Option<String>, min: u32, max: u32) -> Result<u32, String> {
@@ -84,6 +96,10 @@ pub fn parse(raw: &[String]) -> Result<Cli, String> {
             "--remove-previous-windows" => cli.remove_previous_windows = true,
             "--compact-wsl" => cli.compact_wsl = true,
             "--deep-clean" => cli.deep_clean = true,
+            "--browser-cache" => cli.browser_cache = true,
+            "--app-cache" => cli.app_cache = true,
+            "--thumbnails" => cli.thumbnails = true,
+            "--custom-folders" => cli.custom_folders = true,
             "--recycle-older-than-days" => cli.recycle_older_than_days = number(&flag, value(), 0, 3650)?,
             "--no-elevate" => cli.no_elevate = true,
             "--skip" => cli.skip.push(value().ok_or("--skip needs step names")?),
@@ -138,6 +154,27 @@ mod tests {
         assert_eq!(c.recycle_older_than_days, 7);
         assert_eq!(c.skip, vec!["Dism,Wsl", "Npm"]);
         assert_eq!(c.preset.as_deref(), Some("deep"));
+    }
+
+    #[test]
+    fn parses_the_rule_step_opt_ins() {
+        let c = p(&[
+            "--browser-cache",
+            "--APP-CACHE",
+            "--thumbnails",
+            "--custom-folders",
+        ])
+        .unwrap();
+        assert!(c.browser_cache && c.app_cache && c.thumbnails && c.custom_folders);
+        let d = p(&[]).unwrap();
+        assert!(!d.browser_cache && !d.app_cache && !d.thumbnails && !d.custom_folders);
+    }
+
+    #[test]
+    fn help_names_every_step() {
+        for s in pcclean_core::steps::STEP_NAMES {
+            assert!(HELP.contains(s), "--help misses {s}");
+        }
     }
 
     #[test]

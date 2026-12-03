@@ -1,0 +1,84 @@
+{
+  "rules": [
+    {
+      "id": "chrome",
+      "name": "Chrome cache",
+      "step": "BrowserCache",
+      "paths": [
+        "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache",
+        "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Code Cache",
+        "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\GPUCache"
+      ],
+      "skipIfRunning": ["chrome"]
+    },
+    {
+      "id": "edge",
+      "name": "Edge cache",
+      "step": "BrowserCache",
+      "paths": [
+        "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Cache",
+        "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Code Cache",
+        "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\GPUCache"
+      ],
+      "skipIfRunning": ["msedge"]
+    },
+    {
+      "id": "brave",
+      "name": "Brave cache",
+      "step": "BrowserCache",
+      "paths": [
+        "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Cache",
+        "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Code Cache",
+        "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\GPUCache"
+      ],
+      "skipIfRunning": ["brave"]
+    },
+    {
+      "id": "firefox",
+      "name": "Firefox cache",
+      "step": "BrowserCache",
+      "paths": ["%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\*\\cache2"],
+      "skipIfRunning": ["firefox"]
+    },
+    {
+      "id": "discord",
+      "name": "Discord cache",
+      "step": "AppCache",
+      "paths": [
+        "%APPDATA%\\discord\\Cache",
+        "%APPDATA%\\discord\\Code Cache",
+        "%APPDATA%\\discord\\GPUCache"
+      ],
+      "skipIfRunning": ["Discord"]
+    },
+    {
+      "id": "slack",
+      "name": "Slack cache",
+      "step": "AppCache",
+      "paths": [
+        "%APPDATA%\\Slack\\Cache",
+        "%APPDATA%\\Slack\\Code Cache",
+        "%APPDATA%\\Slack\\GPUCache"
+      ],
+      "skipIfRunning": ["slack"]
+    },
+    {
+      "id": "teams-classic",
+      "name": "Teams (classic) cache",
+      "step": "AppCache",
+      "paths": [
+        "%APPDATA%\\Microsoft\\Teams\\Cache",
+        "%APPDATA%\\Microsoft\\Teams\\Code Cache",
+        "%APPDATA%\\Microsoft\\Teams\\GPUCache"
+      ],
+      "skipIfRunning": ["Teams"]
+    },
+    {
+      "id": "thumbnails",
+      "name": "Windows thumbnail cache",
+      "step": "Thumbnails",
+      "paths": ["%LOCALAPPDATA%\\Microsoft\\Windows\\Explorer"],
+      "filter": "thumbcache_*.db"
+    }
+  ]
+}

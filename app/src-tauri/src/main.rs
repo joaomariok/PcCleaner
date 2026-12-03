@@ -14,9 +14,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use pcclean_core::elevation::{ERROR_CANCELLED, relaunch_elevated};
 use pcclean_core::instance::LOCK_NAME;
 use pcclean_core::log::log_dir;
+use pcclean_core::rules::{self, CustomFolder, RulesView, rules_path};
 use pcclean_core::selection::Preset;
 use pcclean_core::session::{
-    self, Control, Event, EventUi, Kind, Outcome, Request, RunEnv, StepInfo, preset_request, step_infos,
+    self, Control, Event, EventUi, Kind, Outcome, Picks, Request, RunEnv, StepInfo, preset_request,
+    step_infos,
 };
 use pcclean_core::settings::{self, Settings, settings_path};
 use pcclean_core::shell::open_path;
@@ -58,6 +60,7 @@ struct Startup {
     steps: Vec<StepInfo>,
     drives: BTreeMap<String, u64>,
     log_dir: PathBuf,
+    rules: RulesView,
 }
 
 #[tauri::command]
@@ -74,6 +77,7 @@ fn startup(state: State<AppState>) -> Startup {
         steps: step_infos(),
         drives: session::drives(&WindowsSys),
         log_dir: log_dir(&state.local),
+        rules: rules::view(&rules_path(&state.local)),
     }
 }
 
@@ -82,11 +86,23 @@ fn drives() -> BTreeMap<String, u64> {
     session::drives(&WindowsSys)
 }
 
-/// Runs a scan, DISM analysis or clean on a worker thread; progress goes to `on_event`.
+/// A clean from the window must say which Downloads files and which rules its scan showed; without
+/// that the engine would recycle every listed file, so it is refused instead.
+fn run_picks(kind: Kind, picks: Option<Picks>) -> Result<Picks, String> {
+    match (kind, picks) {
+        (Kind::Clean, Some(p)) if p.downloads.is_some() && p.rules_digest.is_some() => Ok(p),
+        (Kind::Clean, _) => Err("Scan again before cleaning: the scan's selection was not sent.".into()),
+        (_, _) => Ok(Picks::default()),
+    }
+}
+
+/// Runs a scan, DISM analysis or clean on a worker thread; progress goes to `on_event`. A clean
+/// takes `picks` from the scan it follows (the ticked Downloads files and the rules fingerprint).
 #[tauri::command]
 async fn run(
     kind: Kind,
     request: Request,
+    picks: Option<Picks>,
     on_event: Channel<Event>,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -94,12 +110,14 @@ async fn run(
     if let Some(msg) = &state.blocked {
         return Err(msg.clone());
     }
+    let picks = run_picks(kind, picks)?;
     let guard = state
         .control
         .try_begin()
         .ok_or_else(|| "A scan or clean is already running.".to_string())?;
     let control = state.control.clone();
     let logs = log_dir(&state.local);
+    let rules_file = rules_path(&state.local);
     // The single-instance lock is a mutex owned by the thread that takes it, so the whole run,
     // lock included, stays on this one worker thread.
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -111,9 +129,10 @@ async fn run(
         let env = RunEnv {
             sys: &sys,
             log_dir: logs,
+            rules_path: rules_file,
             lock_name: LOCK_NAME,
         };
-        session::run(&env, kind, &request, &ui)
+        session::run(&env, kind, &request, &picks, &ui)
     })
     .await
     .map_err(|e| format!("The run stopped unexpectedly: {e}"))?;
@@ -141,6 +160,31 @@ fn answer(yes: bool, state: State<AppState>) -> bool {
 fn save_settings(settings: Settings, state: State<AppState>) -> Result<(), String> {
     settings::save(&settings_path(&state.local), &settings)
         .map_err(|e| format!("Could not save the settings: {e}"))
+}
+
+#[tauri::command]
+fn rules_view(state: State<AppState>) -> RulesView {
+    rules::view(&rules_path(&state.local))
+}
+
+/// Replaces the custom folders in rules.json; Err lists what is wrong (nothing is saved then).
+#[tauri::command]
+fn save_custom_folders(folders: Vec<CustomFolder>, state: State<AppState>) -> Result<RulesView, Vec<String>> {
+    if let Some(msg) = &state.blocked {
+        return Err(vec![msg.clone()]);
+    }
+    let path = rules_path(&state.local);
+    let sys = WindowsSys;
+    rules::save_custom(&path, &folders, &|k: &str| sys.env(k))?;
+    Ok(rules::view(&path))
+}
+
+/// Opens rules.json in the default editor for .json files, creating an empty one first.
+#[tauri::command]
+fn open_rules_file(state: State<AppState>) -> Result<(), String> {
+    let path = rules_path(&state.local);
+    rules::ensure_file(&path).map_err(|e| format!("Could not create {}: {e}", path.display()))?;
+    open_path(&path).map_err(|code| format!("Could not open {} (Windows error {code}).", path.display()))
 }
 
 #[tauri::command]
@@ -216,6 +260,9 @@ fn main() {
             cancel,
             answer,
             save_settings,
+            rules_view,
+            save_custom_folders,
+            open_rules_file,
             open,
             restart_as_admin
         ])
@@ -243,4 +290,34 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("error while running PcClean");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clean_needs_the_scans_picks_and_other_runs_ignore_them() {
+        let full = Picks {
+            downloads: Some(Vec::new()),
+            rules_digest: Some("d".into()),
+        };
+        assert_eq!(run_picks(Kind::Clean, Some(full.clone())), Ok(full.clone()));
+        for missing in [
+            None,
+            Some(Picks::default()),
+            Some(Picks {
+                downloads: None,
+                ..full.clone()
+            }),
+            Some(Picks {
+                rules_digest: None,
+                ..full.clone()
+            }),
+        ] {
+            assert!(run_picks(Kind::Clean, missing).is_err());
+        }
+        assert_eq!(run_picks(Kind::Scan, Some(full)), Ok(Picks::default()));
+        assert_eq!(run_picks(Kind::Analyze, None), Ok(Picks::default()));
+    }
 }

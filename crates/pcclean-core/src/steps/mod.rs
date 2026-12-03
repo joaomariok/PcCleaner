@@ -5,6 +5,7 @@ pub(crate) mod caches;
 pub(crate) mod capcut;
 pub(crate) mod downloads;
 pub(crate) mod report_only;
+pub(crate) mod rules;
 pub(crate) mod system;
 pub(crate) mod wsl_dism;
 
@@ -12,7 +13,7 @@ use crate::ctx::Ctx;
 use crate::report::Report;
 
 /// Step names, in run order (same names as the script's -Skip / -Only).
-pub const STEP_NAMES: [&str; 25] = [
+pub const STEP_NAMES: [&str; 29] = [
     "Temp",
     "Dumps",
     "WindowsUpdate",
@@ -31,6 +32,10 @@ pub const STEP_NAMES: [&str; 25] = [
     "Scoop",
     "Uv",
     "CapCut",
+    "BrowserCache",
+    "AppCache",
+    "Thumbnails",
+    "CustomFolders",
     "Downloads",
     "ShaderCache",
     "PreviousWindows",
@@ -69,6 +74,10 @@ pub fn run_step(ctx: &Ctx, report: &mut Report, name: &str) {
         "Scoop" => caches::scoop(ctx, report),
         "Uv" => caches::uv(ctx, report),
         "CapCut" => capcut::capcut(ctx, report),
+        "BrowserCache" => rules::browser_cache(ctx, report),
+        "AppCache" => rules::app_cache(ctx, report),
+        "Thumbnails" => rules::thumbnails(ctx, report),
+        "CustomFolders" => rules::custom_folders(ctx, report),
         "Downloads" => downloads::downloads(ctx, report),
         "ShaderCache" => system::shader_cache(ctx, report),
         "PreviousWindows" => system::previous_windows(ctx, report),

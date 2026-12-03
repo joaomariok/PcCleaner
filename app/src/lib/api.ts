@@ -47,6 +47,9 @@ export interface Outcome {
   totals: Totals;
   admin: boolean;
   logPath: string;
+  /** Fingerprint of the folder rules the run used; a clean sends the scan's back. */
+  rulesDigest: string;
+  ruleErrors: string[];
 }
 
 export interface Request {
@@ -66,6 +69,8 @@ export interface StepInfo {
   optIn: boolean;
   onDemand: boolean;
   reportOnly: boolean;
+  /** Presets leave this step's tick alone (custom folders). */
+  presetFree: boolean;
 }
 
 export interface Presets {
@@ -82,6 +87,31 @@ export interface Startup {
   steps: StepInfo[];
   drives: Record<string, number>;
   logDir: string;
+  rules: RulesView;
+}
+
+/** What a clean takes from its scan; never saved. */
+export interface Picks {
+  /** Downloads files left ticked; null = every listed file. */
+  downloads: string[] | null;
+  rulesDigest: string | null;
+}
+
+export interface CustomFolder {
+  /** Empty for a new folder; made from the name when saved. */
+  id: string;
+  name: string;
+  paths: string[];
+  olderThanDays: number;
+  enabled: boolean;
+}
+
+export interface RulesView {
+  path: string;
+  /** False when rules.json is not valid JSON: fix it by hand first. */
+  editable: boolean;
+  custom: CustomFolder[];
+  errors: string[];
 }
 
 export type RunEvent =
@@ -94,15 +124,19 @@ export type RunEvent =
 export const api = {
   startup: () => invoke<Startup>("startup"),
   drives: () => invoke<Record<string, number>>("drives"),
-  run(kind: Kind, request: Request, onEvent: (e: RunEvent) => void): Promise<Outcome> {
+  run(kind: Kind, request: Request, picks: Picks | null, onEvent: (e: RunEvent) => void): Promise<Outcome> {
     const channel = new Channel<RunEvent>();
     channel.onmessage = onEvent;
-    return invoke<Outcome>("run", { kind, request, onEvent: channel });
+    return invoke<Outcome>("run", { kind, request, picks, onEvent: channel });
   },
   cancel: () => invoke<void>("cancel"),
   answer: (yes: boolean) => invoke<boolean>("answer", { yes }),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   open: (path: string) => invoke<void>("open", { path }),
+  rulesView: () => invoke<RulesView>("rules_view"),
+  /** Rejects with the list of problems; nothing is saved then. */
+  saveCustomFolders: (folders: CustomFolder[]) => invoke<RulesView>("save_custom_folders", { folders }),
+  openRulesFile: () => invoke<void>("open_rules_file"),
   restartAsAdmin: (settings: Settings) => invoke<boolean>("restart_as_admin", { settings }),
   onClosing: (f: () => void): Promise<UnlistenFn> => listen("closing", f),
 };

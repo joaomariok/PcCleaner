@@ -57,6 +57,8 @@ mod tests {
             totals: Totals::default(),
             admin: false,
             log_path: PathBuf::from(log),
+            rules_digest: String::new(),
+            rule_errors: Vec::new(),
         }
     }
 

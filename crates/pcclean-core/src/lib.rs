@@ -12,6 +12,7 @@ pub mod instance;
 pub mod log;
 pub mod recycle_bin;
 pub mod report;
+pub mod rules;
 pub mod selection;
 pub mod session;
 pub mod settings;

@@ -1,6 +1,6 @@
 // Pure view logic (no Tauri calls), so it can be tested with vitest.
 
-import type { Outcome, Presets, Request, Row, StepInfo } from "./api";
+import type { ListedFile, Outcome, Presets, Request, Row, StepInfo } from "./api";
 
 export const STEP_LABELS: Record<string, string> = {
   Temp: "Temporary files",
@@ -21,6 +21,10 @@ export const STEP_LABELS: Record<string, string> = {
   Scoop: "Scoop cache and old versions",
   Uv: "uv cache",
   CapCut: "CapCut old versions",
+  BrowserCache: "Browser caches",
+  AppCache: "App caches",
+  Thumbnails: "Thumbnail cache",
+  CustomFolders: "Custom folders",
   Downloads: "Old Downloads",
   ShaderCache: "GPU shader caches",
   PreviousWindows: "Previous Windows installation",
@@ -33,6 +37,14 @@ export const STEP_LABELS: Record<string, string> = {
 /** One-line explanation shown under opt-in and slow steps. */
 export function stepHint(step: string, request: Request): string {
   switch (step) {
+    case "BrowserCache":
+      return "Chrome, Edge, Brave and Firefox: cached pages and scripts only, never cookies or logins. A browser that is open is skipped.";
+    case "AppCache":
+      return "Discord, Slack and Teams caches. An app that is open is skipped.";
+    case "Thumbnails":
+      return "Explorer rebuilds thumbnails as you browse; files it has open are skipped.";
+    case "CustomFolders":
+      return "Your own folders, deleted permanently (not to the Recycle Bin). Edit them with Custom folders.";
     case "Downloads":
       return `Moves files older than ${request.olderThanDays} days to the Recycle Bin.`;
     case "ShaderCache":
@@ -138,17 +150,26 @@ export type PresetName = keyof Presets | "custom";
 const sameSteps = (a: string[], b: string[]) =>
   a.length === b.length && a.every((s) => b.includes(s));
 
-/** The preset whose ticks and deep-clean match; ages are separate options. */
-export function matchPreset(request: Request, presets: Presets): PresetName {
+/** Steps whose tick presets leave alone (the user's custom folders). */
+export const presetFreeSteps = (steps: StepInfo[]): string[] =>
+  steps.filter((s) => s.presetFree).map((s) => s.name);
+
+/** The preset whose ticks and deep-clean match; ages and preset-free ticks are separate options. */
+export function matchPreset(request: Request, presets: Presets, free: string[]): PresetName {
+  const own = (steps: string[]) => steps.filter((s) => !free.includes(s));
   for (const name of ["quick", "standard", "deep"] as const) {
     const p = presets[name];
-    if (p.deepClean === request.deepClean && sameSteps(p.steps, request.steps)) return name;
+    if (p.deepClean === request.deepClean && sameSteps(own(p.steps), own(request.steps))) return name;
   }
   return "custom";
 }
 
-export function applyPreset(request: Request, preset: Request): Request {
-  return { ...request, steps: [...preset.steps], deepClean: preset.deepClean };
+export function applyPreset(request: Request, preset: Request, free: string[]): Request {
+  const steps = [
+    ...preset.steps.filter((s) => !free.includes(s)),
+    ...request.steps.filter((s) => free.includes(s)),
+  ];
+  return { ...request, steps, deepClean: preset.deepClean };
 }
 
 export function toggleStep(request: Request, step: string, on: boolean): Request {
@@ -178,20 +199,47 @@ export function scanIsStale(scannedWith: Request | null, current: Request): bool
 
 /**
  * Why Clean is not offered yet, or null. The confirmation shows what the scan found (the Downloads
- * files above all), so a clean needs a complete scan made with the current options.
+ * files above all), so a clean needs a complete scan made with the current options and rules.
  */
-export function cleanBlocker(scan: Outcome | null, scannedWith: Request | null, current: Request): string | null {
+export function cleanBlocker(
+  scan: Outcome | null,
+  scannedWith: Request | null,
+  current: Request,
+  rulesEdited: boolean,
+): string | null {
   if (!scan) return "Scan first to see what each category would free. Nothing is deleted by a scan.";
   if (scan.report.cancelled) return "The last scan was cancelled: scan again before cleaning.";
   if (scanIsStale(scannedWith, current)) return "Options changed since the last scan: scan again before cleaning.";
+  if (rulesEdited) return "Custom folders changed since the last scan: scan again before cleaning.";
   return null;
+}
+
+/** The Downloads files a clean would recycle: the ticked ones (all when nothing was unticked). */
+export function pickedDownloads(files: ListedFile[], unticked: Set<string>): ListedFile[] {
+  return files.filter((f) => !unticked.has(f.path));
+}
+
+/** Whole days since `ageUnix` (seconds), at `nowMs`. */
+export function ageDays(ageUnix: number, nowMs: number): number {
+  return Math.max(0, Math.floor((nowMs / 1000 - ageUnix) / 86_400));
+}
+
+/** `path` relative to `dir` when it is inside it. */
+export function relativeTo(path: string, dir: string | null): string {
+  if (!dir) return path;
+  const prefix = dir.endsWith("\\") ? dir : `${dir}\\`;
+  return path.toLowerCase().startsWith(prefix.toLowerCase()) ? path.slice(prefix.length) : path;
 }
 
 export interface CleanSummary {
   labels: string[];
   bytes: number;
-  /** Old Downloads that will go to the Recycle Bin (from the scan), when Downloads is ticked. */
-  downloads: { count: number; bytes: number; largest: string[] } | null;
+  /** Old Downloads that will go to the Recycle Bin (the ticked ones), when Downloads is ticked. */
+  downloads: { count: number; bytes: number; largest: string[]; unticked: number } | null;
+  /** Custom folders that will be emptied for good (not to the Recycle Bin). */
+  customFolders: string[];
+  /** Rule rows whose app was open at scan time: skipped unless it is closed first. */
+  running: string[];
   /** Ticked steps that need admin and will be skipped. */
   adminSkipped: string[];
   /** Ticked steps that will ask again before acting. */
@@ -204,10 +252,13 @@ export function cleanSummary(
   rows: Row[],
   scan: Outcome | null,
   admin: boolean,
+  unticked: Set<string>,
 ): CleanSummary {
   const ticked = steps.filter((s) => !s.reportOnly && request.steps.includes(s.name));
   const names = new Set(ticked.map((s) => s.name));
-  const dl = scan?.report.downloads ?? [];
+  const all = scan?.report.downloads ?? [];
+  const dl = pickedDownloads(all, unticked);
+  const mine = (step: string) => rows.filter((r) => r.step === step && names.has(step));
   return {
     labels: ticked.map((s) => label(s.name)),
     bytes: selectedBytes(rows, names),
@@ -216,8 +267,16 @@ export function cleanSummary(
           count: dl.length,
           bytes: dl.reduce((a, f) => a + f.bytes, 0),
           largest: dl.slice(0, 5).map((f) => `${formatSize(f.bytes)}  ${f.path}`),
+          unticked: all.length - dl.length,
         }
       : null,
+    customFolders: mine("CustomFolders")
+      .filter((r) => r.folders.length > 0)
+      .map((r) => r.category),
+    running: ["BrowserCache", "AppCache", "Thumbnails", "CustomFolders"]
+      .flatMap(mine)
+      .filter((r) => / is running: close it/.test(r.note))
+      .map((r) => r.category),
     adminSkipped: admin ? [] : ticked.filter((s) => s.admin).map((s) => label(s.name)),
     asks: admin
       ? ticked.filter((s) => s.name === "PreviousWindows" || s.name === "Wsl").map((s) => label(s.name))

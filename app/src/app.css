@@ -507,3 +507,15 @@ pre.details {
   gap: 8px;
   margin-top: 16px;
 }
+
+.banner.rules-errors {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+button.link.small {
+  font-size: 12.5px;
+  padding: 0;
+}

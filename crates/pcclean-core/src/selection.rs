@@ -60,7 +60,7 @@ pub enum Preset {
     Quick,
     /// Exactly the script's defaults.
     Standard,
-    /// Standard plus the DeepClean variants and GPU shader caches.
+    /// Standard plus the DeepClean variants, GPU shader caches and the browser / app / thumbnail caches.
     Deep,
 }
 
@@ -74,8 +74,9 @@ impl Preset {
         }
     }
 
-    /// Applies the preset. Risky opt-ins (Downloads, previous Windows, WSL compaction) are never
-    /// switched on by a preset. Returns true when the preset needs no administrator rights.
+    /// Applies the preset. Risky opt-ins (Downloads, previous Windows, WSL compaction) and the user's
+    /// custom folders are never switched on by a preset. Returns true when the preset needs no
+    /// administrator rights.
     pub fn apply(self, opts: &mut Options, skip: &mut Vec<&'static str>) -> bool {
         match self {
             Preset::Quick => {
@@ -90,6 +91,9 @@ impl Preset {
             Preset::Deep => {
                 opts.deep_clean = true;
                 opts.shader_cache = true;
+                opts.browser_cache = true;
+                opts.app_cache = true;
+                opts.thumbnails = true;
                 false
             }
         }
@@ -131,7 +135,7 @@ mod tests {
     fn only_and_skip_select_steps() {
         let only = Selection::new(vec![], vec!["Npm", "Cargo"]).unwrap();
         assert!(only.runs("Npm") && only.runs("Cargo") && !only.runs("Temp"));
-        assert_eq!(only.not_run().len(), 23);
+        assert_eq!(only.not_run().len(), 27);
         let skip = Selection::new(vec!["Dism"], vec![]).unwrap();
         assert!(!skip.runs("Dism") && skip.runs("Temp"));
         assert_eq!(skip.not_run(), vec!["Dism"]);
@@ -144,7 +148,7 @@ mod tests {
             let mut skip = Vec::new();
             p.apply(&mut o, &mut skip);
             assert!(
-                !o.downloads && !o.remove_previous_windows && !o.compact_wsl && !o.apply,
+                !o.downloads && !o.remove_previous_windows && !o.compact_wsl && !o.custom_folders && !o.apply,
                 "{p:?}"
             );
         }
@@ -162,12 +166,21 @@ mod tests {
     }
 
     #[test]
-    fn deep_adds_deep_clean_and_shader_cache() {
+    fn deep_adds_deep_clean_shader_and_app_caches() {
         let mut o = Options::default();
         assert!(!Preset::Deep.apply(&mut o, &mut Vec::new()));
-        assert!(o.deep_clean && o.shader_cache);
-        let mut std_opts = Options::default();
-        Preset::Standard.apply(&mut std_opts, &mut Vec::new());
-        assert!(!std_opts.deep_clean && !std_opts.shader_cache);
+        assert!(o.deep_clean && o.shader_cache && o.browser_cache && o.app_cache && o.thumbnails);
+        for p in [Preset::Quick, Preset::Standard] {
+            let mut std_opts = Options::default();
+            p.apply(&mut std_opts, &mut Vec::new());
+            assert!(
+                !std_opts.deep_clean
+                    && !std_opts.shader_cache
+                    && !std_opts.browser_cache
+                    && !std_opts.app_cache
+                    && !std_opts.thumbnails,
+                "{p:?}"
+            );
+        }
     }
 }
