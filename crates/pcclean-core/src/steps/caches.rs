@@ -505,10 +505,10 @@ pub fn ipch(ctx: &Ctx, report: &mut Report) {
     c.days = 14;
     c.filter = "*.ipch";
     c.run(ctx, report);
-    // Every other folder belongs to one workspace and holds its browse database with the database's
-    // `-wal` and `-shm` files. A folder whose newest file is older than the cutoff belongs to a
-    // workspace not opened since. It goes whole, so a database is never split from its journal, and
-    // cpptools builds it again when the workspace is next opened.
+    // Beside `ipch`, cpptools keeps one folder per workspace with its browse database
+    // (`.BROWSE.VC.DB`) and the database's `-wal` and `-shm` files. A folder whose newest file is
+    // older than the cutoff belongs to a workspace not opened since. It goes whole, so a database is
+    // never split from its journal, and cpptools builds it again when the workspace is next opened.
     let Some(root) = root.filter(|r| r.is_dir()) else {
         return;
     };
@@ -516,10 +516,10 @@ pub fn ipch(ctx: &Ctx, report: &mut Report) {
     let cutoff = ctx.cutoff(BROWSE_DB_DAYS);
     let stale: Vec<PathBuf> = subfolders(&root)
         .into_iter()
-        .filter(|(p, _)| !p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("ipch")))
+        // Only a folder that holds a browse database is one; `ipch` and anything else stay.
+        .filter(|(p, _)| p.join(".BROWSE.VC.DB").is_file())
         .filter(|(p, modified)| {
             let files = list_files(ctx, std::slice::from_ref(p), 0, "*").files;
-            // An empty folder counts from its own last write, in case cpptools is just filling it.
             let newest = files.iter().map(|f| f.age).max().unwrap_or(*modified);
             cutoff.is_some_and(|c| newest < c)
         })

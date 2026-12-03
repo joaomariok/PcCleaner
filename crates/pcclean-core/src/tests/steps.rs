@@ -849,6 +849,8 @@ fn intellisense_browse_database_folders_go_whole_after_30_days_unused() {
     write_file(&tools.join(r"used\.BROWSE.VC.DB"), 10, 40);
     write_file(&tools.join(r"used\.BROWSE.VC.DB-shm"), 10, 1);
     fs::create_dir_all(tools.join("new")).unwrap();
+    // A folder without a browse database is not one, however old.
+    write_file(&tools.join(r"other\notes.txt"), 10, 40);
     write_file(&tools.join(r"ipch\x\old.ipch"), 10, 40);
     write_file(&tools.join(r"ipch\x\keep.txt"), 10, 40);
 
@@ -868,6 +870,7 @@ fn intellisense_browse_database_folders_go_whole_after_30_days_unused() {
     assert!(tools.join(r"used\.BROWSE.VC.DB").exists());
     assert!(tools.join(r"used\.BROWSE.VC.DB-shm").exists());
     assert!(tools.join("new").is_dir(), "a folder cpptools just made stays");
+    assert!(tools.join(r"other\notes.txt").exists());
     assert!(
         tools.join(r"ipch\x\keep.txt").exists(),
         "ipch is not a browse database folder"
