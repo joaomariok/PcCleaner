@@ -49,6 +49,10 @@ impl Default for Options {
 
 /// Hooks to whoever drives the run (CLI or GUI).
 pub trait Ui: Send + Sync {
+    /// Step `index` (0-based) of the `total` selected steps is about to run.
+    fn begin(&self, _step: &'static str, _index: usize, _total: usize) {}
+    /// The step finished and added these rows.
+    fn finished(&self, _step: &'static str, _rows: &[crate::report::Row]) {}
     /// A step (or sub-step) started; the text is what the script printed with Write-Step.
     fn step(&self, _text: &str) {}
     /// Something the user should see while it happens (e.g. "DISM cleanup is running").

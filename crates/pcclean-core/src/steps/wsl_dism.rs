@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::system::{NEEDS_ADMIN, system_root};
+use super::system::system_root;
 use crate::ctx::Ctx;
 use crate::report::{Mode, Report, RowSpec};
 use crate::sys::Hive;
@@ -93,7 +93,7 @@ pub fn wsl(ctx: &Ctx, report: &mut Report) {
         return;
     }
     if !ctx.is_admin() {
-        report.add(ctx, "Wsl", row().note(NEEDS_ADMIN));
+        report.add(ctx, "Wsl", row().needs_admin());
         return;
     }
     if ctx.process_running(&["Rancher Desktop", "Docker Desktop"]) {
@@ -165,7 +165,7 @@ pub fn dism(ctx: &Ctx, report: &mut Report) {
         .step("Component store (DISM analysis, can take several minutes)");
     let row = || RowSpec::new(NAME, Mode::Default);
     if !ctx.is_admin() {
-        report.add(ctx, "Dism", row().note(NEEDS_ADMIN));
+        report.add(ctx, "Dism", row().needs_admin());
         return;
     }
     let dism = Path::new("dism.exe");

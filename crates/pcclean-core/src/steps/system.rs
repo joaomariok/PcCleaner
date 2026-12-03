@@ -12,8 +12,6 @@ use crate::report::{Mode, Report, RowSpec};
 use crate::sys::{DriveKind, Hive};
 use crate::util::format_gb;
 
-pub(crate) const NEEDS_ADMIN: &str = "needs admin";
-
 fn join(base: Option<PathBuf>, rel: &str) -> Option<PathBuf> {
     base.map(|b| b.join(rel))
 }
@@ -44,7 +42,7 @@ pub fn temp(ctx: &Ctx, report: &mut Report) {
         report.add(
             ctx,
             "Temp",
-            RowSpec::new("Windows temp (>2 days)", Mode::Default).note(NEEDS_ADMIN),
+            RowSpec::new("Windows temp (>2 days)", Mode::Default).needs_admin(),
         );
     }
 }
@@ -97,7 +95,7 @@ pub fn windows_update(ctx: &Ctx, report: &mut Report) {
     let row = || RowSpec::new(NAME, Mode::Default);
     let apply_zero = if ctx.apply() { Some(0) } else { None };
     if !ctx.is_admin() {
-        report.add(ctx, "WindowsUpdate", row().note(NEEDS_ADMIN));
+        report.add(ctx, "WindowsUpdate", row().needs_admin());
         return;
     }
     let Some(wu_path) = join(ctx.env_path("windir"), r"SoftwareDistribution\Download") else {
@@ -177,7 +175,7 @@ pub fn delivery_optimization(ctx: &Ctx, report: &mut Report) {
     ctx.ui.step(NAME);
     let row = || RowSpec::new(NAME, Mode::Default);
     if !ctx.is_admin() {
-        report.add(ctx, "DeliveryOptimization", row().note(NEEDS_ADMIN));
+        report.add(ctx, "DeliveryOptimization", row().needs_admin());
         return;
     }
     let paths = some_paths([join(
@@ -273,7 +271,7 @@ pub fn previous_windows(ctx: &Ctx, report: &mut Report) {
         return;
     }
     if !ctx.is_admin() {
-        report.add(ctx, "PreviousWindows", row().note(NEEDS_ADMIN));
+        report.add(ctx, "PreviousWindows", row().needs_admin());
         return;
     }
     let found = path_bytes(ctx, &existing);

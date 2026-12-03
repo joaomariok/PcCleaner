@@ -117,7 +117,10 @@ pub fn report_only(ctx: &Ctx, report: &mut Report) {
         report.add(
             ctx,
             "Report",
-            RowSpec::new(name, Mode::Report).found(Some(found)).note(hint),
+            RowSpec::new(name, Mode::Report)
+                .found(Some(found))
+                .note(hint)
+                .folders(present),
         );
     }
 

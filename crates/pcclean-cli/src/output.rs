@@ -154,6 +154,8 @@ mod tests {
             skipped: None,
             note: String::new(),
             no_total,
+            needs_admin: false,
+            folders: Vec::new(),
         }
     }
 

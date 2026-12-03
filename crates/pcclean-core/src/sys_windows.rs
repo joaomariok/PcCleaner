@@ -141,8 +141,10 @@ impl RegKey {
             }
             if kind == REG_SZ || kind == REG_EXPAND_SZ {
                 let units: Vec<u16> = data[..data_len as usize]
-                    .chunks_exact(2)
-                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_le_bytes(*c))
                     .collect();
                 out.insert(
                     String::from_utf16_lossy(&name[..name_len as usize]),

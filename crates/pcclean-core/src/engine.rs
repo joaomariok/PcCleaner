@@ -24,13 +24,17 @@ pub fn run(ctx: &Ctx, selection: &Selection) -> Report {
         ctx.log(&format!("STEPS not run: {}", report.not_run.join(", ")));
     }
     report.free_before = drive_free(ctx);
-    for name in STEP_NAMES.iter().filter(|s| selection.runs(s)) {
+    let steps: Vec<&'static str> = STEP_NAMES.iter().copied().filter(|s| selection.runs(s)).collect();
+    for (i, name) in steps.iter().copied().enumerate() {
         if ctx.ui.cancelled() {
             report.cancelled = true;
             ctx.log("CANCELLED by user");
             break;
         }
+        ctx.ui.begin(name, i, steps.len());
+        let first_row = report.rows.len();
         run_step(ctx, &mut report, name);
+        ctx.ui.finished(name, &report.rows[first_row..]);
     }
     report.free_after = drive_free(ctx);
     report

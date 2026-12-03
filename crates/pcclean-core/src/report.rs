@@ -52,6 +52,10 @@ pub struct Row {
     pub note: String,
     /// Found is not space a clean would free (a disk's file size, files moved to the Recycle Bin).
     pub no_total: bool,
+    /// Not measured or cleaned because the process is not elevated (note "needs admin").
+    pub needs_admin: bool,
+    /// Folders the row measured, for the app's "Open folder" (report-only rows).
+    pub folders: Vec<PathBuf>,
 }
 
 impl Row {
@@ -91,6 +95,9 @@ pub struct Report {
     pub cancelled: bool,
 }
 
+/// Note of rows that need administrator rights.
+pub const NEEDS_ADMIN: &str = "needs admin";
+
 /// Arguments of one row, built with the helpers below.
 pub struct RowSpec<'s> {
     pub category: &'s str,
@@ -100,6 +107,8 @@ pub struct RowSpec<'s> {
     pub skipped: Option<u32>,
     pub note: &'s str,
     pub no_total: bool,
+    pub needs_admin: bool,
+    pub folders: Vec<PathBuf>,
 }
 
 impl<'s> RowSpec<'s> {
@@ -112,7 +121,19 @@ impl<'s> RowSpec<'s> {
             skipped: None,
             note: "",
             no_total: false,
+            needs_admin: false,
+            folders: Vec::new(),
         }
+    }
+    /// Not run because the process is not elevated; the note becomes "needs admin".
+    pub fn needs_admin(mut self) -> Self {
+        self.needs_admin = true;
+        self.note = NEEDS_ADMIN;
+        self
+    }
+    pub fn folders(mut self, v: Vec<PathBuf>) -> Self {
+        self.folders = v;
+        self
     }
     pub fn found(mut self, v: Option<u64>) -> Self {
         self.found = v;
@@ -156,6 +177,8 @@ impl Report {
             skipped: spec.skipped,
             note: spec.note.to_string(),
             no_total: spec.no_total,
+            needs_admin: spec.needs_admin,
+            folders: spec.folders,
         };
         ctx.log(&format!(
             "ROW  {} | {} | found {} | freed {} | skipped {} | {}",

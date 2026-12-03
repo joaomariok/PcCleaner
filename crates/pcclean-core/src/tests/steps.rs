@@ -388,6 +388,26 @@ fn capcut_plan_guards() {
 }
 
 #[test]
+fn capcut_reads_utf16_and_utf8_bom_product_info() {
+    let t = tempfile::tempdir().unwrap();
+    let xml = "<p v=\"5.1.0\"/>";
+    let utf16: Vec<u8> = [0xFF, 0xFE]
+        .into_iter()
+        .chain(xml.encode_utf16().flat_map(u16::to_le_bytes))
+        .collect();
+    let utf8_bom: Vec<u8> = [0xEF, 0xBB, 0xBF].into_iter().chain(xml.bytes()).collect();
+    for (name, bytes) in [("u16", utf16), ("u8", utf8_bom)] {
+        let root = capcut_root(&t.path().join(name), &["5.0.1", "5.1.0"], None);
+        fs::write(root.join("ProductInfo.xml"), bytes).unwrap();
+        let p = plan(&root);
+        assert!(
+            matches!(&p, CapCutPlan::Remove { current, .. } if current == "5.1.0"),
+            "{name}: {p:?}"
+        );
+    }
+}
+
+#[test]
 fn capcut_skips_while_running_and_removes_old_versions_otherwise() {
     let t = tempfile::tempdir().unwrap();
     let mut sys = FakeSys::new(t.path());

@@ -9,7 +9,7 @@ use crate::sys::{CmdOutput, Hive, RegValues};
 use crate::testing::{FakeSys, TestUi, junction, run_with, write_file};
 
 /// A machine where every step finds something to measure.
-fn rich_machine(t: &Path, admin: bool) -> FakeSys {
+pub(crate) fn rich_machine(t: &Path, admin: bool) -> FakeSys {
     let mut sys = FakeSys::new(t);
     sys.admin = admin;
     let profile = sys.env_dir("USERPROFILE");
