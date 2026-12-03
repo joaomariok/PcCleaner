@@ -7,6 +7,8 @@
     The script's rows come from the ROW lines of its log; the CLI's from its --json output.
     Run it from an already-elevated terminal to compare the admin-only rows too (neither tool then
     relaunches itself); otherwise both run with no elevation.
+    The script is no longer in the working tree: it is taken from git history (see -ScriptRef).
+    Run this with pwsh; under Windows PowerShell 5.1 the CLI's stderr output stops it.
 
 .PARAMETER Only
     Compare only these steps (e.g. -Only Temp,Dumps).
@@ -23,6 +25,9 @@
     TrustedInstaller) to finish. While it runs, both tools skip the Windows Update cache, and each
     tool's own DISM analysis starts it and leaves it running for minutes, which would otherwise make
     the second tool's Windows Update row differ from the first's.
+
+.PARAMETER ScriptRef
+    Commit to take PcClean.ps1 / PcClean.cmd from. Default: the last commit that has them.
 #>
 param(
     [string[]]$Only = @(),
@@ -34,7 +39,8 @@ param(
     [switch]$DeepClean,
     [ValidateRange(1, 3650)][int]$OlderThanDays = 90,
     [ValidateRange(0, 3650)][int]$RecycleOlderThanDays = 0,
-    [ValidateRange(0, 3600)][int]$ServicingTimeoutSec = 600
+    [ValidateRange(0, 3600)][int]$ServicingTimeoutSec = 600,
+    [string]$ScriptRef = ''
 )
 $switchMap = [ordered]@{
     Downloads = '--downloads'; ShaderCache = '--shader-cache'; RemovePreviousWindows = '--remove-previous-windows'
@@ -47,8 +53,22 @@ foreach ($k in $switchMap.Keys) {
 }
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
-$script = Join-Path $repo 'PcClean.ps1'
-if (-not (Test-Path $script)) { throw "PcClean.ps1 not found at $script" }
+
+# The script was retired from the working tree; take it from the last commit that still has it.
+if (-not $ScriptRef) {
+    $ScriptRef = git -C $repo rev-list -1 HEAD -- PcClean.ps1
+    if (-not $ScriptRef) { throw 'No commit in this branch has PcClean.ps1' }
+    git -C $repo cat-file -e "${ScriptRef}:PcClean.ps1" 2>$null
+    if ($LASTEXITCODE -ne 0) { $ScriptRef = "$ScriptRef^" }  # that commit deleted it
+}
+$scriptDir = Join-Path ([IO.Path]::GetTempPath()) "pcclean-parity-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Path $scriptDir | Out-Null
+$zip = Join-Path $scriptDir 'script.zip'
+git -C $repo archive --format=zip -o $zip $ScriptRef PcClean.ps1 PcClean.cmd
+if ($LASTEXITCODE -ne 0) { throw "Could not extract PcClean.ps1 from $ScriptRef" }
+Expand-Archive -LiteralPath $zip -DestinationPath $scriptDir
+$script = Join-Path $scriptDir 'PcClean.ps1'
+Write-Host "== using PcClean.ps1 from $(git -C $repo rev-parse --short $ScriptRef)" -ForegroundColor Cyan
 
 Write-Host '== building pcclean-cli (release)' -ForegroundColor Cyan
 cargo build --release -p pcclean-cli --manifest-path (Join-Path $repo 'Cargo.toml')
@@ -89,6 +109,7 @@ Write-Host '== PcClean.ps1 dry run' -ForegroundColor Cyan
 $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script, '-NoElevate') + $scriptExtra
 if ($onlyText) { $psArgs += @('-Only', $onlyText) }
 & powershell.exe @psArgs | Out-Null
+Remove-Item -LiteralPath $scriptDir -Recurse -Force
 $scriptLog = Get-ChildItem -LiteralPath $logDir -Filter '*-dryrun.log' |
     Where-Object { $_.LastWriteTime -ge $started } | Sort-Object LastWriteTime | Select-Object -First 1
 if (-not $scriptLog) { throw 'No new dry-run log from PcClean.ps1' }

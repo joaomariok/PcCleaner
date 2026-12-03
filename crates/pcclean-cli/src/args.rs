@@ -178,6 +178,22 @@ mod tests {
     }
 
     #[test]
+    fn readme_documents_every_step_and_flag() {
+        const README: &str = include_str!("../../../README.md");
+        for s in pcclean_core::steps::STEP_NAMES {
+            assert!(README.contains(&format!("`{s}`")), "README misses step {s}");
+        }
+        let flags: Vec<&str> = HELP
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .filter(|w| w.starts_with("--") && w.len() > 2)
+            .collect();
+        assert!(flags.len() > 15, "{flags:?}");
+        for f in flags {
+            assert!(README.contains(f), "README misses {f}");
+        }
+    }
+
+    #[test]
     fn rejects_bad_input() {
         assert!(p(&["--older-than-days", "0"]).is_err());
         assert!(p(&["--older-than-days", "3651"]).is_err());
