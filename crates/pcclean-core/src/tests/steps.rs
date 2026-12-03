@@ -6,12 +6,16 @@ use std::time::{Duration, SystemTime};
 
 use crate::ctx::Options;
 use crate::recycle_bin::make_info_bytes;
-use crate::report::Mode;
+use crate::report::{Mode, Status};
 use crate::steps::capcut::{CapCutPlan, plan};
 use crate::sys::{CmdOutput, Hive, RegValues};
 use crate::testing::{FakeSys, TestUi, apply, dry, junction, run_with, write_file};
 
 const GB: u64 = 1 << 30;
+
+fn running(app: &str) -> Option<Status> {
+    Some(Status::Running { app: app.into() })
+}
 
 fn opts_apply() -> Options {
     Options {
@@ -280,6 +284,7 @@ fn cargo_skips_while_cargo_or_rustc_runs() {
         (row.note.as_str(), row.freed_bytes),
         ("skipped: cargo/rustc is running", Some(0))
     );
+    assert_eq!(row.status, running("cargo/rustc"));
     assert!(sys.change_log().is_empty());
 }
 
@@ -420,6 +425,7 @@ fn capcut_skips_while_running_and_removes_old_versions_otherwise() {
     sys.processes = vec!["CapCut".into()];
     let run = apply(&sys, &["CapCut"]);
     assert_eq!(run.row("CapCut old versions").note, "skipped: CapCut is running");
+    assert_eq!(run.row("CapCut old versions").status, running("CapCut"));
     assert!(apps.join("5.0.1").exists());
     sys.processes.clear();
     let run = apply(&sys, &["CapCut"]);
@@ -604,6 +610,7 @@ fn wsl_compaction_needs_confirmation_and_quiet_container_apps() {
     };
     let run = run_with(&sys, &opts, &TestUi::answering(false), &["Wsl"]);
     assert_eq!(run.row("WSL disk compaction").note, "cancelled by user");
+    assert_eq!(run.row("WSL disk compaction").status, None);
     assert!(sys.change_log().is_empty());
 
     sys.processes = vec!["Docker Desktop".into()];
@@ -611,6 +618,10 @@ fn wsl_compaction_needs_confirmation_and_quiet_container_apps() {
     assert_eq!(
         run.row("WSL disk compaction").note,
         "skipped: quit Rancher Desktop / Docker Desktop first"
+    );
+    assert_eq!(
+        run.row("WSL disk compaction").status,
+        running("Rancher Desktop / Docker Desktop")
     );
     assert!(sys.change_log().is_empty());
 }

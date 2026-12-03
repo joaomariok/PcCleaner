@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::ctx::Options;
+use crate::report::Status;
 use crate::rules::{
     CustomFolder, LoadedRules, Rule, check_pattern, expand_vars, load, merge, refusal, resolve, rules_path,
     save_custom, view,
@@ -377,6 +378,12 @@ fn a_rule_is_skipped_while_its_app_runs() {
         scan.row("rule app").note,
         "chrome is running: close it before cleaning"
     );
+    let chrome = Some(Status::Running { app: "chrome".into() });
+    assert_eq!(scan.row("rule app").status, chrome);
+    assert_eq!(
+        serde_json::to_value(scan.row("rule app")).unwrap()["status"],
+        serde_json::json!({ "kind": "running", "app": "chrome" })
+    );
     assert_eq!(scan.row("rule app").found_bytes, Some(10));
 
     let run = run_with(
@@ -387,6 +394,7 @@ fn a_rule_is_skipped_while_its_app_runs() {
     );
     let row = run.row("rule app");
     assert_eq!(row.note, "skipped: chrome is running");
+    assert_eq!(row.status, chrome);
     assert_eq!(row.freed_bytes, Some(0));
     assert!(cache.join("a").exists() && sys.change_log().is_empty());
 
@@ -398,6 +406,7 @@ fn a_rule_is_skipped_while_its_app_runs() {
         &["CustomFolders"],
     );
     assert_eq!(run.row("rule app").freed_bytes, Some(10));
+    assert_eq!(run.row("rule app").status, None);
     assert!(
         !cache.join("a").exists() && cache.is_dir(),
         "files go, the folder stays"

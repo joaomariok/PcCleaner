@@ -52,7 +52,7 @@ const FREE = ["CustomFolders"];
 function row(step: string, category: string, found: number | null, extra: Partial<Row> = {}): Row {
   return {
     category, step, mode: "default", foundBytes: found, freedBytes: null, skipped: null, note: "",
-    noTotal: false, needsAdmin: false, folders: [], ...extra,
+    noTotal: false, needsAdmin: false, folders: [], status: null, ...extra,
   };
 }
 
@@ -224,7 +224,11 @@ describe("options", () => {
 describe("cleanSummary", () => {
   const rows = [
     row("Temp", "User temp (>2 days)", 100),
-    row("BrowserCache", "Chrome cache", 40, { mode: "opt-in", note: "chrome is running: close it before cleaning" }),
+    row("BrowserCache", "Chrome cache", 40, {
+      mode: "opt-in", note: "chrome is running: close it before cleaning", status: { kind: "running", app: "chrome" },
+    }),
+    // Says "is running" in words only: the summary goes by the status, not the note.
+    row("BrowserCache", "Edge cache (old)", null, { mode: "opt-in", note: "msedge is running: close it before cleaning" }),
     row("BrowserCache", "Edge cache", 20, { mode: "opt-in" }),
     row("CustomFolders", "Old builds", 7, { mode: "opt-in", folders: ["D:\\b"] }),
     row("CustomFolders", "Gone", null, { mode: "opt-in", note: "folder not found" }),

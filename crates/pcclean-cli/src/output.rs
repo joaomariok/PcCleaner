@@ -132,6 +132,7 @@ mod tests {
             no_total,
             needs_admin: false,
             folders: Vec::new(),
+            status: None,
         }
     }
 

@@ -50,6 +50,7 @@ mod tests {
             no_total: false,
             needs_admin: false,
             folders: folders.iter().map(PathBuf::from).collect(),
+            status: None,
         });
         Outcome {
             kind: Kind::Scan,

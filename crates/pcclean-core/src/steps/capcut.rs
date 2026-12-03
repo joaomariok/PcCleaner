@@ -107,7 +107,8 @@ pub fn capcut(ctx: &Ctx, report: &mut Report) {
             row()
                 .found(Some(found))
                 .freed(Some(0))
-                .note("skipped: CapCut is running"),
+                .note("skipped: CapCut is running")
+                .running("CapCut"),
         );
         return;
     }

@@ -70,9 +70,13 @@ fn run_rule(ctx: &Ctx, report: &mut Report, step: &'static str, rule: &Rule, on:
         .folders(folders.clone());
 
     if !(ctx.apply() && on) {
-        if let Some(app) = running {
-            notes.insert(0, format!("{app} is running: close it before cleaning"));
-        }
+        let spec = match running {
+            Some(app) => {
+                notes.insert(0, format!("{app} is running: close it before cleaning"));
+                spec.running(app)
+            }
+            None => spec,
+        };
         let note = notes.join("; ");
         report.add(ctx, step, spec.note(&note));
         return;
@@ -81,7 +85,7 @@ fn run_rule(ctx: &Ctx, report: &mut Report, step: &'static str, rule: &Rule, on:
         ctx.log(&format!("SKIP [{}] {app} is running", rule.name));
         notes.insert(0, format!("skipped: {app} is running"));
         let note = notes.join("; ");
-        report.add(ctx, step, spec.freed(Some(0)).note(&note));
+        report.add(ctx, step, spec.freed(Some(0)).note(&note).running(app));
         return;
     }
     let r = remove_file_list(ctx, &files.files, &rule.name);

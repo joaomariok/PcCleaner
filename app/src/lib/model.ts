@@ -190,7 +190,7 @@ export interface CleanSummary {
   downloads: { count: number; bytes: number; largest: string[]; unticked: number } | null;
   /** Custom folders that will be emptied for good (not to the Recycle Bin). */
   customFolders: string[];
-  /** Rule rows whose app was open at scan time: skipped unless it is closed first. */
+  /** Rows whose app was open at scan time: skipped unless it is closed first. */
   running: string[];
   /** Ticked steps that need admin and will be skipped. */
   adminSkipped: string[];
@@ -225,9 +225,8 @@ export function cleanSummary(
     customFolders: mine("CustomFolders")
       .filter((r) => r.folders.length > 0)
       .map((r) => r.category),
-    running: ["BrowserCache", "AppCache", "Thumbnails", "CustomFolders"]
-      .flatMap(mine)
-      .filter((r) => / is running: close it/.test(r.note))
+    running: rows
+      .filter((r) => names.has(r.step) && r.status?.kind === "running")
       .map((r) => r.category),
     adminSkipped: admin ? [] : ticked.filter((s) => s.admin).map((s) => s.label),
     asks: admin ? ticked.filter((s) => s.asksFirst).map((s) => s.label) : [],

@@ -5,6 +5,9 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Mode = "default" | "opt-in" | "opt-in (off)" | "report";
 
+/** Why a row was left alone; the note says the same in words. */
+export type Status = { kind: "running"; app: string };
+
 export interface Row {
   category: string;
   step: string;
@@ -16,6 +19,7 @@ export interface Row {
   noTotal: boolean;
   needsAdmin: boolean;
   folders: string[];
+  status: Status | null;
 }
 
 export interface ListedFile {

@@ -261,7 +261,8 @@ pub fn cargo(ctx: &Ctx, report: &mut Report) {
             row()
                 .found(Some(found))
                 .freed(Some(0))
-                .note("skipped: cargo/rustc is running"),
+                .note("skipped: cargo/rustc is running")
+                .running("cargo/rustc"),
         );
         return;
     }

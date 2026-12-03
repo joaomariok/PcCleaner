@@ -37,6 +37,15 @@ impl Mode {
     }
 }
 
+/// Why a row was left alone, for code that must not read the note (which says the same in words, and
+/// which the log and the parity check compare as it is).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Status {
+    /// An app that uses these files is open: a scan warns, a clean leaves the row alone.
+    Running { app: String },
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Row {
@@ -56,6 +65,7 @@ pub struct Row {
     pub needs_admin: bool,
     /// Folders the row measured, for the app's "Open folder" (report-only rows).
     pub folders: Vec<PathBuf>,
+    pub status: Option<Status>,
 }
 
 impl Row {
@@ -109,6 +119,7 @@ pub struct RowSpec<'s> {
     pub no_total: bool,
     pub needs_admin: bool,
     pub folders: Vec<PathBuf>,
+    pub status: Option<Status>,
 }
 
 impl<'s> RowSpec<'s> {
@@ -123,7 +134,13 @@ impl<'s> RowSpec<'s> {
             no_total: false,
             needs_admin: false,
             folders: Vec::new(),
+            status: None,
         }
+    }
+    /// Left alone because `app` is open. The note still says so in words.
+    pub fn running(mut self, app: &str) -> Self {
+        self.status = Some(Status::Running { app: app.to_string() });
+        self
     }
     /// Not run because the process is not elevated; the note becomes "needs admin".
     pub fn needs_admin(mut self) -> Self {
@@ -179,6 +196,7 @@ impl Report {
             no_total: spec.no_total,
             needs_admin: spec.needs_admin,
             folders: spec.folders,
+            status: spec.status,
         };
         ctx.log(&format!(
             "ROW  {} | {} | found {} | freed {} | skipped {} | {}",

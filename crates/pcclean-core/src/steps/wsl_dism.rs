@@ -101,7 +101,8 @@ pub fn wsl(ctx: &Ctx, report: &mut Report, on: bool) {
             "Wsl",
             row()
                 .freed(Some(0))
-                .note("skipped: quit Rancher Desktop / Docker Desktop first"),
+                .note("skipped: quit Rancher Desktop / Docker Desktop first")
+                .running("Rancher Desktop / Docker Desktop"),
         );
         return;
     }
