@@ -69,8 +69,8 @@ ticked. Every step is measured by a scan either way.
 | `Scoop` | Scoop download cache and old app versions | default | |
 | `Uv` | `uv cache prune` (Deep: `uv cache clean`) | default | |
 | `CapCut` | Old CapCut versions | default | Strict checks; skipped while CapCut runs |
-| `BrowserCache` | Chrome, Edge, Brave: `Cache`, `Code Cache`, `GPUCache` of each profile; Firefox: `cache2` | opt-in | Never cookies or logins; a browser that is open is skipped |
-| `AppCache` | Discord, Slack, Teams (classic): `Cache`, `Code Cache`, `GPUCache` | opt-in | An app that is open is skipped |
+| `BrowserCache` | Chrome, Chrome Canary, Chromium, Edge, Brave, Samsung Internet: `Cache`, `Code Cache`, `GPUCache` of each profile; Firefox: `cache2` | opt-in | Never cookies or logins; a browser that is open is skipped |
+| `AppCache` | Discord, Slack, Teams (new and classic), VS Code: `Cache`, `Code Cache`, `GPUCache`; the `installer.exe` app updaters keep in `%LOCALAPPDATA%\*-updater` | opt-in | An app that is open is skipped; without its `installer.exe`, an app's next update downloads in full |
 | `Thumbnails` | Windows thumbnail cache (`thumbcache_*.db`) | opt-in | Files Explorer has open are skipped |
 | `CustomFolders` | Your own folders from `rules.json` | opt-in | Deleted for good; presets leave the tick alone |
 | `Downloads` | Downloads files older than N days (default 90) | opt-in | Moved to the Recycle Bin, so recoverable |
@@ -123,7 +123,7 @@ this file for you; you can also edit it by hand:
 
 | Field | Meaning |
 | --- | --- |
-| `id` | Letters, digits, `-`, `_`, `.`. A built-in id (`chrome`, `edge`, `brave`, `firefox`, `discord`, `slack`, `teams-classic`, `thumbnails`) replaces that rule. |
+| `id` | Letters, digits, `-`, `_`, `.`. A built-in id (`chrome`, `edge`, `brave`, `firefox`, `chrome-canary`, `chromium`, `samsung-internet`, `discord`, `slack`, `teams-classic`, `teams`, `vscode`, `app-updaters`, `thumbnails`) replaces that rule. |
 | `name` | The row's name. |
 | `paths` | Full folder paths. `%VAR%` is expanded; `*` and `?` match folder names within one level. |
 | `olderThanDays` | Only files older than this (0 = any age, the default). |

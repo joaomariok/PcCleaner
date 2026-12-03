@@ -181,23 +181,28 @@ pub const STEPS: &[StepDef] = &[
         "BrowserCache",
         "Browser caches",
         "--browser-cache",
-        "Chrome, Edge, Brave and Firefox caches (never cookies or logins); an open browser is skipped.",
+        "Chrome, Edge, Brave, Firefox, Chromium and Samsung Internet caches (never cookies or logins); \
+         an open browser is skipped.",
         PresetTick::Deep,
         OptInRun::Rules,
     )
     .hint(
-        "Chrome, Edge, Brave and Firefox: cached pages and scripts only, never cookies or logins. A browser \
-         that is open is skipped.",
+        "Chrome, Edge, Brave, Firefox, Chromium and Samsung Internet: cached pages and scripts only, never \
+         cookies or logins. A browser that is open is skipped.",
     ),
     opt_in(
         "AppCache",
         "App caches",
         "--app-cache",
-        "Discord, Slack and Teams caches; an open app is skipped.",
+        "Discord, Slack, Teams and VS Code caches, and the installers app updaters keep (their next \
+         update then downloads in full); an open app is skipped.",
         PresetTick::Deep,
         OptInRun::Rules,
     )
-    .hint("Discord, Slack and Teams caches. An app that is open is skipped."),
+    .hint(
+        "Discord, Slack, Teams and VS Code caches, and the installers app updaters keep: those apps then \
+         download their next update in full. An app that is open is skipped.",
+    ),
     opt_in(
         "Thumbnails",
         "Thumbnail cache",

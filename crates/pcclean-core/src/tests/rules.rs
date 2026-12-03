@@ -38,9 +38,15 @@ fn built_in_rules_load_and_only_name_cache_folders() {
             "edge",
             "brave",
             "firefox",
+            "chrome-canary",
+            "chromium",
+            "samsung-internet",
             "discord",
             "slack",
             "teams-classic",
+            "teams",
+            "vscode",
+            "app-updaters",
             "thumbnails"
         ]
     );
@@ -51,8 +57,13 @@ fn built_in_rules_load_and_only_name_cache_folders() {
             r.id
         );
         if r.step == "BrowserCache" || r.step == "AppCache" {
-            // Never cookies, logins or site storage: only the cache folders themselves.
-            for p in &r.paths {
+            // Never cookies, logins or site storage: only the cache folders themselves. The one
+            // exception names a single file, the installers apps leave in their updater folder.
+            if r.id == "app-updaters" {
+                assert_eq!(r.paths, vec![r"%LOCALAPPDATA%\*-updater"]);
+                assert_eq!(r.filter, "installer.exe");
+            }
+            for p in r.paths.iter().filter(|_| r.id != "app-updaters") {
                 let last = p.rsplit('\\').next().unwrap();
                 assert!(
                     ["Cache", "Code Cache", "GPUCache", "cache2"].contains(&last),
@@ -411,6 +422,61 @@ fn a_rule_is_skipped_while_its_app_runs() {
         !cache.join("a").exists() && cache.is_dir(),
         "files go, the folder stays"
     );
+}
+
+#[test]
+fn the_new_built_in_rules_clean_their_caches_and_only_updater_installers() {
+    let t = tempfile::tempdir().unwrap();
+    let sys = FakeSys::new(t.path());
+    let local = sys.env_dir("LOCALAPPDATA");
+    let code = sys.env_dir("APPDATA").join("Code");
+    let teams = local.join(r"Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView");
+    let cleaned = [
+        local.join(r"Google\Chrome SxS\User Data\Default\Cache\f"),
+        local.join(r"Chromium\User Data\Default\Code Cache\f"),
+        local.join(r"Samsung\Internet\User Data\Default\GPUCache\f"),
+        local.join(r"Samsung\Internet Beta\User Data\Default\Cache\f"),
+        teams.join(r"WV2Profile_tfw\Cache\f"),
+        local.join(r"obsidian-updater\installer.exe"),
+        code.join(r"Cache\Cache_Data\f"),
+        code.join(r"Code Cache\js\f"),
+        code.join(r"GPUCache\f"),
+    ];
+    let kept = [
+        local.join(r"Samsung\Internet\User Data\Default\Cookies"),
+        teams.join(r"WV2Profile_tfw\IndexedDB\f"),
+        local.join(r"obsidian-updater\settings.json"),
+        local.join(r"Obsidian\installer.exe"),
+        code.join(r"User\settings.json"),
+        code.join(r"CachedData\build\f"),
+    ];
+    for f in cleaned.iter().chain(&kept) {
+        write_file(f, 10, 0);
+    }
+    let run = run_with(
+        &sys,
+        &opts(true, true, merge(None).rules),
+        &TestUi::default(),
+        &["BrowserCache", "AppCache"],
+    );
+    for name in [
+        "Chrome Canary cache",
+        "Chromium cache",
+        "Samsung Internet cache",
+        "Teams cache",
+        "VS Code cache",
+        "App update installers",
+    ] {
+        assert!(run.row(name).freed_bytes.unwrap_or(0) > 0, "{name} freed nothing");
+    }
+    assert_eq!(run.row("Samsung Internet cache").freed_bytes, Some(20));
+    assert_eq!(run.row("VS Code cache").freed_bytes, Some(30));
+    for f in &cleaned {
+        assert!(!f.exists(), "not cleaned: {}", f.display());
+    }
+    for f in &kept {
+        assert!(f.exists(), "touched: {}", f.display());
+    }
 }
 
 #[test]

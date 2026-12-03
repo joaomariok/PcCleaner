@@ -41,6 +41,42 @@
       "skipIfRunning": ["firefox"]
     },
     {
+      "id": "chrome-canary",
+      "name": "Chrome Canary cache",
+      "step": "BrowserCache",
+      "paths": [
+        "%LOCALAPPDATA%\\Google\\Chrome SxS\\User Data\\*\\Cache",
+        "%LOCALAPPDATA%\\Google\\Chrome SxS\\User Data\\*\\Code Cache",
+        "%LOCALAPPDATA%\\Google\\Chrome SxS\\User Data\\*\\GPUCache"
+      ],
+      "skipIfRunning": ["chrome"]
+    },
+    {
+      "id": "chromium",
+      "name": "Chromium cache",
+      "step": "BrowserCache",
+      "paths": [
+        "%LOCALAPPDATA%\\Chromium\\User Data\\*\\Cache",
+        "%LOCALAPPDATA%\\Chromium\\User Data\\*\\Code Cache",
+        "%LOCALAPPDATA%\\Chromium\\User Data\\*\\GPUCache"
+      ],
+      "skipIfRunning": ["chrome"]
+    },
+    {
+      "id": "samsung-internet",
+      "name": "Samsung Internet cache",
+      "step": "BrowserCache",
+      "paths": [
+        "%LOCALAPPDATA%\\Samsung\\Internet\\User Data\\*\\Cache",
+        "%LOCALAPPDATA%\\Samsung\\Internet\\User Data\\*\\Code Cache",
+        "%LOCALAPPDATA%\\Samsung\\Internet\\User Data\\*\\GPUCache",
+        "%LOCALAPPDATA%\\Samsung\\Internet Beta\\User Data\\*\\Cache",
+        "%LOCALAPPDATA%\\Samsung\\Internet Beta\\User Data\\*\\Code Cache",
+        "%LOCALAPPDATA%\\Samsung\\Internet Beta\\User Data\\*\\GPUCache"
+      ],
+      "skipIfRunning": ["samsunginternet"]
+    },
+    {
       "id": "discord",
       "name": "Discord cache",
       "step": "AppCache",
@@ -72,6 +108,36 @@
         "%APPDATA%\\Microsoft\\Teams\\GPUCache"
       ],
       "skipIfRunning": ["Teams"]
+    },
+    {
+      "id": "teams",
+      "name": "Teams cache",
+      "step": "AppCache",
+      "paths": [
+        "%LOCALAPPDATA%\\Packages\\MSTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\EBWebView\\*\\Cache",
+        "%LOCALAPPDATA%\\Packages\\MSTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\EBWebView\\*\\Code Cache",
+        "%LOCALAPPDATA%\\Packages\\MSTeams_8wekyb3d8bbwe\\LocalCache\\Microsoft\\MSTeams\\EBWebView\\*\\GPUCache"
+      ],
+      "skipIfRunning": ["ms-teams"]
+    },
+    {
+      "id": "vscode",
+      "name": "VS Code cache",
+      "step": "AppCache",
+      "paths": [
+        "%APPDATA%\\Code\\Cache",
+        "%APPDATA%\\Code\\Code Cache",
+        "%APPDATA%\\Code\\GPUCache"
+      ],
+      "skipIfRunning": ["Code"]
+    },
+    {
+      "id": "app-updaters",
+      "name": "App update installers",
+      "step": "AppCache",
+      "paths": ["%LOCALAPPDATA%\\*-updater"],
+      "filter": "installer.exe",
+      "skipIfRunning": ["installer"]
     },
     {
       "id": "thumbnails",
