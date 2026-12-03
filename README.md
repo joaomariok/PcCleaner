@@ -64,8 +64,8 @@ ticked. Every step is measured by a scan either way.
 | `Conda` | `conda clean --all` | default | |
 | `Cargo` | Cargo `registry\src` (Deep: `registry\cache` too) | default | Skipped while cargo or rustc runs |
 | `NuGet` | NuGet http-cache and temp | default | global-packages kept |
-| `VSCode` | VS Code cached extension packages | default | |
-| `Ipch` | C++ IntelliSense `*.ipch` older than 14 days | default | |
+| `VSCode` | VS Code cached extension packages, `CachedData` of old builds, crash reports | default | The newest build is kept; the web caches are in `AppCache` |
+| `Ipch` | C++ IntelliSense `*.ipch` older than 14 days, and the browse database of each workspace not opened for 30 days | default | Rebuilt when the workspace is opened |
 | `Scoop` | Scoop download cache and old app versions | default | |
 | `Uv` | `uv cache prune` (Deep: `uv cache clean`) | default | |
 | `CapCut` | Old CapCut versions | default | Strict checks; skipped while CapCut runs |

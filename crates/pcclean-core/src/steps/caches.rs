@@ -2,10 +2,13 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use super::FileCategory;
 use crate::ctx::Ctx;
-use crate::fsops::{is_dir_attr, is_reparse, path_bytes, remove_tree_safe};
+use crate::fsops::{
+    is_dir_attr, is_reparse, list_files, path_bytes, remove_directory_tree, remove_tree_safe,
+};
 use crate::report::{Mode, Report, RowSpec};
 use crate::tools::{ToolCache, run_tool_cache, tool_path};
 
@@ -333,24 +336,104 @@ pub fn nuget(ctx: &Ctx, report: &mut Report) {
 // ---- VS Code / IntelliSense --------------------------------------------------------------------------
 
 pub fn vscode(ctx: &Ctx, report: &mut Report) {
-    let paths: Vec<PathBuf> = ctx
-        .env_path("APPDATA")
-        .map(|a| a.join(r"Code\CachedExtensionVSIXs"))
-        .into_iter()
-        .collect();
+    let code = ctx.env_path("APPDATA").map(|a| a.join("Code"));
+    let paths: Vec<PathBuf> = code.iter().map(|c| c.join("CachedExtensionVSIXs")).collect();
     FileCategory::new("VS Code CachedExtensionVSIXs", "VSCode", paths).run(ctx, report);
+    // Its web caches (`Cache`, `Code Cache`, `GPUCache`) are the `vscode` rule of AppCache.
+    let Some(code) = code.filter(|c| c.is_dir()) else {
+        return;
+    };
+    vscode_old_cached_data(ctx, report, &code);
+    FileCategory::new(
+        "VS Code crash reports",
+        "VSCode",
+        vec![code.join(r"Crashpad\reports")],
+    )
+    .run(ctx, report);
 }
 
+/// The folders directly inside `dir` (links left out), with their last-write times.
+fn subfolders(dir: &Path) -> Vec<(PathBuf, SystemTime)> {
+    fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|e| {
+                    let md = fs::symlink_metadata(e.path()).ok()?;
+                    if !is_dir_attr(&md) || is_reparse(&md) {
+                        return None;
+                    }
+                    Some((e.path(), md.modified().ok()?))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Measures `folders` and, in apply mode, deletes each one whole.
+fn folders_row(
+    ctx: &Ctx,
+    report: &mut Report,
+    step: &'static str,
+    name: &str,
+    note: &str,
+    folders: &[PathBuf],
+) {
+    let row = RowSpec::new(name, Mode::Default)
+        .found(Some(path_bytes(ctx, folders)))
+        .note(note);
+    if !ctx.apply() {
+        report.add(ctx, step, row);
+        return;
+    }
+    let freed: i64 = folders.iter().map(|p| remove_directory_tree(ctx, p, name)).sum();
+    report.add(ctx, step, row.freed(Some(freed)));
+}
+
+/// `CachedData` holds one folder per VS Code build; only the newest one is used.
+fn vscode_old_cached_data(ctx: &Ctx, report: &mut Report, code: &Path) {
+    const NAME: &str = "VS Code old CachedData";
+    ctx.ui.step(NAME);
+    let mut builds = subfolders(&code.join("CachedData"));
+    builds.sort_by_key(|(_, modified)| std::cmp::Reverse(*modified));
+    let old: Vec<PathBuf> = builds.into_iter().skip(1).map(|(p, _)| p).collect();
+    folders_row(ctx, report, "VSCode", NAME, "newest build kept", &old);
+}
+
+/// Days without use after which a workspace's browse database folder goes.
+const BROWSE_DB_DAYS: u32 = 30;
+
 pub fn ipch(ctx: &Ctx, report: &mut Report) {
-    let paths: Vec<PathBuf> = ctx
+    const DB_NAME: &str = "C++ IntelliSense browse databases (>30 days)";
+    let root = ctx
         .env_path("LOCALAPPDATA")
-        .map(|l| l.join(r"Microsoft\vscode-cpptools\ipch"))
-        .into_iter()
-        .collect();
+        .map(|l| l.join(r"Microsoft\vscode-cpptools"));
+    let paths: Vec<PathBuf> = root.iter().map(|r| r.join("ipch")).collect();
     let mut c = FileCategory::new("C++ IntelliSense ipch (>14 days)", "Ipch", paths);
     c.days = 14;
     c.filter = "*.ipch";
     c.run(ctx, report);
+    // Every other folder belongs to one workspace and holds its browse database with the database's
+    // `-wal` and `-shm` files. A folder whose newest file is older than the cutoff belongs to a
+    // workspace not opened since. It goes whole, so a database is never split from its journal, and
+    // cpptools builds it again when the workspace is next opened.
+    let Some(root) = root.filter(|r| r.is_dir()) else {
+        return;
+    };
+    ctx.ui.step(DB_NAME);
+    let cutoff = ctx.cutoff(BROWSE_DB_DAYS);
+    let stale: Vec<PathBuf> = subfolders(&root)
+        .into_iter()
+        .filter(|(p, _)| !p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("ipch")))
+        .filter(|(p, modified)| {
+            let files = list_files(ctx, std::slice::from_ref(p), 0, "*").files;
+            // An empty folder counts from its own last write, in case cpptools is just filling it.
+            let newest = files.iter().map(|f| f.age).max().unwrap_or(*modified);
+            cutoff.is_some_and(|c| newest < c)
+        })
+        .map(|(p, _)| p)
+        .collect();
+    folders_row(ctx, report, "Ipch", DB_NAME, "", &stale);
 }
 
 // ---- scoop -----------------------------------------------------------------------------------------

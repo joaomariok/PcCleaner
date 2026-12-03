@@ -142,7 +142,15 @@ $cliRows = [ordered]@{}
 foreach ($r in $json.rows) {
     $cliRows[$r.category] = [pscustomobject]@{ Mode = $r.mode; Found = (Format-GB $r.foundBytes); Note = $r.note }
 }
-$cliRows['TOTAL'] = [pscustomobject]@{ Mode = ''; Found = (Format-GB $json.totals.foundBytes); Note = '' }
+# Rows the CLI added to the script's steps after the port. The script has nothing to compare them with,
+# so they are left out, and so is their share of the total.
+$cliOnlyRows = @('VS Code old CachedData', 'VS Code crash reports', 'C++ IntelliSense browse databases (>30 days)')
+$cliOnlyBytes = 0
+foreach ($r in $json.rows) {
+    if ($cliOnlyRows -contains $r.category -and $r.foundBytes) { $cliOnlyBytes += [double]$r.foundBytes }
+}
+foreach ($n in $cliOnlyRows) { $cliRows.Remove($n) }
+$cliRows['TOTAL'] = [pscustomobject]@{ Mode = ''; Found = (Format-GB ($json.totals.foundBytes - $cliOnlyBytes)); Note = '' }
 
 # The CLI names its flags in kebab-case; translate the script's flag names before comparing notes.
 function ConvertTo-CliNote([string]$Note) {

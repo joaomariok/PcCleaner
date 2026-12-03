@@ -789,3 +789,87 @@ fn cancel_stops_before_the_next_step() {
     assert!(run.report.cancelled);
     assert!(run.report.rows.is_empty());
 }
+
+// ---- VS Code and IntelliSense ------------------------------------------------------------------------
+
+#[test]
+fn vscode_cleans_old_builds_and_crash_reports_but_leaves_web_caches_to_its_rule() {
+    let t = tempfile::tempdir().unwrap();
+    let sys = FakeSys::new(t.path());
+    let code = sys.env_dir("APPDATA").join("Code");
+    write_file(&code.join(r"Cache\Cache_Data\a"), 10, 0);
+    write_file(&code.join(r"CachedData\old\x"), 10, 0);
+    std::thread::sleep(Duration::from_millis(50));
+    write_file(&code.join(r"CachedData\new\x"), 10, 0);
+    write_file(&code.join(r"Crashpad\reports\r.dmp"), 10, 0);
+    write_file(&code.join(r"User\settings.json"), 10, 0);
+    let run = apply(&sys, &["VSCode"]);
+    let names: Vec<&str> = run.report.rows.iter().map(|r| r.category.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "VS Code CachedExtensionVSIXs",
+            "VS Code old CachedData",
+            "VS Code crash reports"
+        ]
+    );
+    let builds = run.row("VS Code old CachedData");
+    assert_eq!((builds.found_bytes, builds.freed_bytes), (Some(10), Some(10)));
+    assert_eq!(run.row("VS Code crash reports").freed_bytes, Some(10));
+    assert!(!code.join(r"CachedData\old").exists());
+    assert!(
+        code.join(r"CachedData\new\x").exists(),
+        "the newest build is kept"
+    );
+    assert!(
+        code.join(r"Cache\Cache_Data\a").exists(),
+        "the web caches are the opt-in AppCache rule's"
+    );
+    assert!(code.join(r"User\settings.json").exists());
+}
+
+#[test]
+fn vscode_without_its_folder_reports_only_the_extension_cache() {
+    let t = tempfile::tempdir().unwrap();
+    let sys = FakeSys::new(t.path());
+    let run = dry(&sys, &["VSCode"]);
+    let names: Vec<&str> = run.report.rows.iter().map(|r| r.category.as_str()).collect();
+    assert_eq!(names, ["VS Code CachedExtensionVSIXs"]);
+}
+
+#[test]
+fn intellisense_browse_database_folders_go_whole_after_30_days_unused() {
+    let t = tempfile::tempdir().unwrap();
+    let sys = FakeSys::new(t.path());
+    let tools = sys.env_dir("LOCALAPPDATA").join(r"Microsoft\vscode-cpptools");
+    // Not opened for 40 days: the database and its journal go, with their folder.
+    write_file(&tools.join(r"old\.BROWSE.VC.DB"), 10, 40);
+    write_file(&tools.join(r"old\.BROWSE.VC.DB-wal"), 10, 40);
+    // An old database whose journal was written yesterday is in use: nothing in it goes.
+    write_file(&tools.join(r"used\.BROWSE.VC.DB"), 10, 40);
+    write_file(&tools.join(r"used\.BROWSE.VC.DB-shm"), 10, 1);
+    fs::create_dir_all(tools.join("new")).unwrap();
+    write_file(&tools.join(r"ipch\x\old.ipch"), 10, 40);
+    write_file(&tools.join(r"ipch\x\keep.txt"), 10, 40);
+
+    let scan = dry(&sys, &["Ipch"]);
+    let dbs = scan.row("C++ IntelliSense browse databases (>30 days)");
+    assert_eq!(dbs.found_bytes, Some(20));
+    assert!(
+        tools.join(r"old\.BROWSE.VC.DB").exists(),
+        "a scan deletes nothing"
+    );
+
+    let run = apply(&sys, &["Ipch"]);
+    assert_eq!(run.row("C++ IntelliSense ipch (>14 days)").freed_bytes, Some(10));
+    let dbs = run.row("C++ IntelliSense browse databases (>30 days)");
+    assert_eq!((dbs.found_bytes, dbs.freed_bytes), (Some(20), Some(20)));
+    assert!(!tools.join("old").exists());
+    assert!(tools.join(r"used\.BROWSE.VC.DB").exists());
+    assert!(tools.join(r"used\.BROWSE.VC.DB-shm").exists());
+    assert!(tools.join("new").is_dir(), "a folder cpptools just made stays");
+    assert!(
+        tools.join(r"ipch\x\keep.txt").exists(),
+        "ipch is not a browse database folder"
+    );
+}
