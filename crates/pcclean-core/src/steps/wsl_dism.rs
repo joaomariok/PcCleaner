@@ -72,10 +72,9 @@ fn compact(ctx: &Ctx, disk: &WslDisk) -> (bool, i64) {
     (ok, before - file_len(&disk.path) as i64)
 }
 
-pub fn wsl(ctx: &Ctx, report: &mut Report) {
+pub fn wsl(ctx: &Ctx, report: &mut Report, on: bool) {
     const NAME: &str = "WSL disk compaction";
     ctx.ui.step("WSL virtual disks");
-    let on = ctx.opts.compact_wsl;
     let mode = Mode::opt_in(on);
     let disks = wsl_disks(ctx);
     let size: u64 = disks.iter().map(|d| file_len(&d.path)).sum();

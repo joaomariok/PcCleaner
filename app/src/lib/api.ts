@@ -65,12 +65,19 @@ export interface Settings {
 
 export interface StepInfo {
   name: string;
+  label: string;
+  /** One line under the step; empty for the steps whose hint the window builds from its options. */
+  hint: string;
   admin: boolean;
   optIn: boolean;
   onDemand: boolean;
   reportOnly: boolean;
   /** Presets leave this step's tick alone (custom folders). */
   presetFree: boolean;
+  /** Asks again just before it acts. */
+  asksFirst: boolean;
+  /** The console switch of an opt-in step (engine notes mention it). */
+  cliFlag: string | null;
 }
 
 export interface Presets {

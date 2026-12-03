@@ -11,7 +11,7 @@ use crate::selection::Preset;
 use crate::session::{
     Control, Event, EventUi, Kind, Outcome, Picks, Request, RunEnv, drives, preset_request, run, step_infos,
 };
-use crate::steps::{ADMIN_STEPS, STEP_NAMES};
+use crate::steps::STEP_NAMES;
 use crate::testing::{FakeSys, TestUi, write_file};
 
 static LOCK_COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -95,11 +95,14 @@ fn presets_tick_what_the_cli_presets_run() {
     assert_eq!(Request::default(), standard, "the default is Standard");
 
     let quick = preset_request(Preset::Quick);
-    let expected_quick: Vec<&str> = expected
-        .iter()
-        .copied()
-        .filter(|s| !ADMIN_STEPS.contains(s))
-        .collect();
+    let admin = [
+        "WindowsUpdate",
+        "DeliveryOptimization",
+        "PreviousWindows",
+        "Wsl",
+        "Dism",
+    ];
+    let expected_quick: Vec<&str> = expected.iter().copied().filter(|s| !admin.contains(s)).collect();
     assert_eq!(quick.ticked(), expected_quick);
 
     let deep = preset_request(Preset::Deep);
@@ -133,9 +136,12 @@ fn ticked_opt_ins_switch_their_flags_on() {
         recycle_older_than_days: 7,
     };
     let o = r.options(true, SystemTime::now());
-    assert!(o.apply && o.downloads && o.compact_wsl && o.deep_clean);
-    assert!(o.browser_cache && o.custom_folders);
-    assert!(!o.shader_cache && !o.remove_previous_windows && !o.app_cache && !o.thumbnails);
+    assert!(o.apply && o.deep_clean);
+    assert_eq!(
+        o.opt_ins.iter().copied().collect::<Vec<_>>(),
+        ["BrowserCache", "CustomFolders", "Downloads", "Wsl"],
+        "the ticked opt-ins, by their own names; Temp is not an opt-in"
+    );
     assert!(
         o.rules.is_empty() && o.downloads_picked.is_none(),
         "filled in by the run"
@@ -210,6 +216,16 @@ fn step_infos_flag_admin_opt_in_on_demand_and_report_steps() {
     }
     let free: Vec<&str> = infos.iter().filter(|i| i.preset_free).map(|i| i.name).collect();
     assert_eq!(free, vec!["CustomFolders"]);
+    let asks: Vec<&str> = infos.iter().filter(|i| i.asks_first).map(|i| i.name).collect();
+    assert_eq!(asks, vec!["PreviousWindows", "Wsl"]);
+    assert_eq!(get("Temp").label, "Temporary files");
+    assert_eq!(get("ShaderCache").cli_flag, Some("--shader-cache"));
+    assert_eq!(get("Temp").cli_flag, None);
+    assert!(get("Dism").hint.contains("several minutes"));
+    let json = serde_json::to_value(get("Wsl")).unwrap();
+    assert_eq!(json["asksFirst"], true);
+    assert_eq!(json["cliFlag"], "--compact-wsl");
+    assert_eq!(json["label"], "WSL disk compaction");
 }
 
 // ---- runs ---------------------------------------------------------------------------------------

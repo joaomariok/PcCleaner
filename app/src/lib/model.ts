@@ -2,69 +2,26 @@
 
 import type { ListedFile, Outcome, Presets, Request, Row, StepInfo } from "./api";
 
-export const STEP_LABELS: Record<string, string> = {
-  Temp: "Temporary files",
-  Dumps: "Crash dumps and error reports",
-  WindowsUpdate: "Windows Update cache",
-  DeliveryOptimization: "Delivery Optimization cache",
-  Npm: "npm cache",
-  Pnpm: "pnpm store",
-  Pip: "pip cache",
-  Yarn: "Yarn cache",
-  Bun: "Bun cache",
-  Go: "Go build cache",
-  Conda: "Conda packages",
-  Cargo: "Cargo registry",
-  NuGet: "NuGet caches",
-  VSCode: "VS Code caches",
-  Ipch: "C++ IntelliSense cache",
-  Scoop: "Scoop cache and old versions",
-  Uv: "uv cache",
-  CapCut: "CapCut old versions",
-  BrowserCache: "Browser caches",
-  AppCache: "App caches",
-  Thumbnails: "Thumbnail cache",
-  CustomFolders: "Custom folders",
-  Downloads: "Old Downloads",
-  ShaderCache: "GPU shader caches",
-  PreviousWindows: "Previous Windows installation",
-  Wsl: "WSL disk compaction",
-  Dism: "Windows component store (DISM)",
-  RecycleBin: "Recycle Bin",
-  Report: "Not cleaned: manage these yourself",
-};
+/** The step's label from the engine's step list; the name itself for a step it does not know. */
+export const label = (steps: StepInfo[], step: string): string =>
+  steps.find((s) => s.name === step)?.label ?? step;
 
-/** One-line explanation shown under opt-in and slow steps. */
-export function stepHint(step: string, request: Request): string {
-  switch (step) {
-    case "BrowserCache":
-      return "Chrome, Edge, Brave and Firefox: cached pages and scripts only, never cookies or logins. A browser that is open is skipped.";
-    case "AppCache":
-      return "Discord, Slack and Teams caches. An app that is open is skipped.";
-    case "Thumbnails":
-      return "Explorer rebuilds thumbnails as you browse; files it has open are skipped.";
-    case "CustomFolders":
-      return "Your own folders, deleted permanently (not to the Recycle Bin). Edit them with Custom folders.";
+/**
+ * One-line explanation shown under a step. The engine gives it, except for the two steps whose hint
+ * names an age the window's options set.
+ */
+export function stepHint(info: StepInfo, request: Request): string {
+  switch (info.name) {
     case "Downloads":
       return `Moves files older than ${request.olderThanDays} days to the Recycle Bin.`;
-    case "ShaderCache":
-      return "Games and apps rebuild these; the first start after cleaning is slower.";
-    case "PreviousWindows":
-      return "Removes the option to roll back to the previous Windows version.";
-    case "Wsl":
-      return "Shuts down WSL and every distro, then compacts their virtual disks.";
-    case "Dism":
-      return "Analysis takes several minutes; the cleanup itself 10-30 minutes.";
     case "RecycleBin":
       return request.recycleOlderThanDays > 0
         ? `Empties items deleted more than ${request.recycleOlderThanDays} days ago.`
         : "Empties it completely.";
     default:
-      return "";
+      return info.hint;
   }
 }
-
-export const label = (step: string): string => STEP_LABELS[step] ?? step;
 
 const KB = 1024;
 const MB = KB * 1024;
@@ -81,23 +38,18 @@ export function formatSize(bytes: number | null | undefined): string {
   return `${sign}${(b / GB).toFixed(2)} GB`;
 }
 
-// The engine's notes name the CLI flags; in the window the checkbox is the flag.
-const FLAG_NAMES: Record<string, string> = {
-  "--downloads": "Old Downloads",
-  "--shader-cache": "GPU shader caches",
-  "--remove-previous-windows": "Previous Windows installation",
-  "--compact-wsl": "WSL disk compaction",
-  "--deep-clean": "Deep clean",
-};
-
-export function displayNote(note: string): string {
+/**
+ * The engine's notes name the opt-in steps' console switches; in the window the checkbox is the
+ * switch. A note part that is only a switch is dropped, and a switch inside a sentence becomes the
+ * step's label.
+ */
+export function displayNote(note: string, steps: StepInfo[]): string {
+  const flags = new Map(steps.filter((s) => s.cliFlag).map((s) => [s.cliFlag as string, s.label]));
   const parts = note
     .split("; ")
     .map((p) => p.trim())
-    .filter((p) => p !== "" && !(p in FLAG_NAMES));
-  return parts
-    .join("; ")
-    .replace(/--[a-z][a-z-]*/g, (flag) => FLAG_NAMES[flag] ?? flag);
+    .filter((p) => p !== "" && !flags.has(p));
+  return parts.join("; ").replace(/--[a-z][a-z-]*/g, (flag) => flags.get(flag) ?? flag);
 }
 
 export interface Group {
@@ -260,7 +212,7 @@ export function cleanSummary(
   const dl = pickedDownloads(all, unticked);
   const mine = (step: string) => rows.filter((r) => r.step === step && names.has(step));
   return {
-    labels: ticked.map((s) => label(s.name)),
+    labels: ticked.map((s) => s.label),
     bytes: selectedBytes(rows, names),
     downloads: names.has("Downloads")
       ? {
@@ -277,10 +229,8 @@ export function cleanSummary(
       .flatMap(mine)
       .filter((r) => / is running: close it/.test(r.note))
       .map((r) => r.category),
-    adminSkipped: admin ? [] : ticked.filter((s) => s.admin).map((s) => label(s.name)),
-    asks: admin
-      ? ticked.filter((s) => s.name === "PreviousWindows" || s.name === "Wsl").map((s) => label(s.name))
-      : [],
+    adminSkipped: admin ? [] : ticked.filter((s) => s.admin).map((s) => s.label),
+    asks: admin ? ticked.filter((s) => s.asksFirst).map((s) => s.label) : [],
   };
 }
 

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use crate::ctx::Options;
 use crate::rules::{
-    CustomFolder, LoadedRules, RULE_STEPS, Rule, check_pattern, expand_vars, load, merge, refusal, resolve,
-    rules_path, save_custom, view,
+    CustomFolder, LoadedRules, Rule, check_pattern, expand_vars, load, merge, refusal, resolve, rules_path,
+    save_custom, view,
 };
 use crate::sys::Sys;
 use crate::testing::{FakeSys, TestUi, junction, run_with, write_file};
@@ -44,7 +44,11 @@ fn built_in_rules_load_and_only_name_cache_folders() {
         ]
     );
     for r in &l.rules {
-        assert!(RULE_STEPS[..3].contains(&r.step), "{}", r.id);
+        assert!(
+            ["BrowserCache", "AppCache", "Thumbnails"].contains(&r.step),
+            "{}",
+            r.id
+        );
         if r.step == "BrowserCache" || r.step == "AppCache" {
             // Never cookies, logins or site storage: only the cache folders themselves.
             for p in &r.paths {
@@ -344,10 +348,11 @@ fn custom_rule(id: &str, paths: &[&Path], days: u32, filter: &str, running: &[&s
 fn opts(apply: bool, on: bool, rules: Vec<Rule>) -> Options {
     Options {
         apply,
-        browser_cache: on,
-        app_cache: on,
-        thumbnails: on,
-        custom_folders: on,
+        opt_ins: if on {
+            ["BrowserCache", "AppCache", "Thumbnails", "CustomFolders"].into()
+        } else {
+            Default::default()
+        },
         rules,
         ..Options::default()
     }

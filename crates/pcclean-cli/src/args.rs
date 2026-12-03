@@ -1,21 +1,17 @@
-//! Command-line flags (the script's parameters in kebab-case, plus --preset, --json and --yes).
+//! Command-line flags (the script's parameters in kebab-case, plus --preset, --json and --yes). The
+//! opt-in switches and their help come from the engine's step table.
 
+use pcclean_core::steps::{self, PresetTick, STEP_NAMES, STEPS, StepDef};
 use pcclean_core::util::MAX_DAYS;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cli {
     pub apply: bool,
-    pub downloads: bool,
+    /// The opt-in steps whose switch was given, in the order given.
+    pub opt_ins: Vec<&'static str>,
     pub older_than_days: u32,
-    pub shader_cache: bool,
-    pub remove_previous_windows: bool,
-    pub compact_wsl: bool,
     pub deep_clean: bool,
     pub recycle_older_than_days: u32,
-    pub browser_cache: bool,
-    pub app_cache: bool,
-    pub thumbnails: bool,
-    pub custom_folders: bool,
     pub no_elevate: bool,
     pub skip: Vec<String>,
     pub only: Vec<String>,
@@ -27,44 +23,110 @@ pub struct Cli {
     pub original_sid: Option<String>,
 }
 
-pub const HELP: &str = "\
+const HEAD: &str = "\
 PcClean CLI - targeted, safe disk cleanup for Windows.
 
 Runs as a DRY RUN by default: measures every category and prints what it WOULD free.
 Nothing is deleted unless you pass --apply.
 
 Usage: pcclean-cli [options]
+";
 
-  --apply                       Actually delete (default: dry run).
-  --preset quick|standard|deep  quick: no admin steps, no DISM (no UAC prompt).
-                                standard: the default categories.
-                                deep: standard + --deep-clean + --shader-cache + --browser-cache
-                                + --app-cache + --thumbnails.
-  --browser-cache               Opt-in: Chrome, Edge, Brave and Firefox caches (never cookies or logins).
-  --app-cache                   Opt-in: Discord, Slack and Teams caches.
-  --thumbnails                  Opt-in: the Windows thumbnail cache.
-  --custom-folders              Opt-in: your custom folders from rules.json (deleted permanently).
-                                A browser or app that is running is skipped.
-  --downloads                   Opt-in: move Downloads files older than --older-than-days to the Recycle Bin.
-  --older-than-days N           Age threshold for --downloads (1-3650, default 90).
-  --shader-cache                Opt-in: clear NVIDIA/AMD/Intel/DirectX shader caches.
-  --remove-previous-windows     Opt-in: remove Windows.old etc. through Disk Cleanup (asks first).
-  --compact-wsl                 Opt-in: shut down WSL and compact its virtual disks (asks first).
-  --deep-clean                  uv cache clean instead of prune; Cargo registry cache too.
-  --recycle-older-than-days N   Recycle Bin: only items deleted more than N days ago (0 = all, default).
-  --yes                         Answer YES to the confirmations of --compact-wsl / --remove-previous-windows.
-  --no-elevate                  Do not ask for administrator rights; admin-only categories are skipped.
-  --skip A,B                    Steps not to run. Cannot be combined with --only.
-  --only A,B                    Run only these steps.
-  --json                        Print the result as JSON instead of the table. Never asks for
-                                administrator rights: run it from an elevated terminal for admin rows.
-  --help                        Show this help.
-
-Step names: Temp, Dumps, WindowsUpdate, DeliveryOptimization, Npm, Pnpm, Pip, Yarn, Bun, Go, Conda, Cargo,
-NuGet, VSCode, Ipch, Scoop, Uv, CapCut, BrowserCache, AppCache, Thumbnails, CustomFolders, Downloads,
-ShaderCache, PreviousWindows, Wsl, Dism, RecycleBin, Report.
+const TAIL: &str = "\
 Rules: %LOCALAPPDATA%\\PcClean\\rules.json (custom folders; replace or switch off a built-in rule by id).
 Logs: %LOCALAPPDATA%\\PcClean\\logs (the last 20 are kept).";
+
+/// Where an option's text starts in `--help`.
+const TEXT_COLUMN: usize = 32;
+/// `--help` lines wrap before they get longer than this.
+const HELP_WIDTH: usize = 110;
+
+/// `lead` followed by `text`, word-wrapped; continuation lines start at column `indent`.
+fn wrapped(lead: &str, indent: usize, text: &str) -> String {
+    let mut lines = vec![lead.to_string()];
+    for word in text.split_whitespace() {
+        let line = lines.last_mut().expect("never empty");
+        let has_text = line.len() > indent && !line.trim().is_empty();
+        if has_text && line.len() + 1 + word.len() > HELP_WIDTH {
+            lines.push(format!("{:indent$}{word}", ""));
+        } else {
+            if has_text {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+    }
+    lines.join("\n")
+}
+
+/// One option of `--help`: the option, then its text from [`TEXT_COLUMN`] on.
+fn option(name: &str, text: &str) -> String {
+    wrapped(&format!("  {name:<w$}", w = TEXT_COLUMN - 2), TEXT_COLUMN, text)
+}
+
+/// A further paragraph of the option above.
+fn more(text: &str) -> String {
+    wrapped(&" ".repeat(TEXT_COLUMN), TEXT_COLUMN, text)
+}
+
+pub fn help() -> String {
+    let flags_where = |keep: &dyn Fn(&StepDef) -> bool| -> Vec<&'static str> {
+        STEPS
+            .iter()
+            .filter(|d| keep(d))
+            .filter_map(|d| d.opt_in().map(|o| o.flag))
+            .collect()
+    };
+    let deep = flags_where(&|d| d.opt_in().is_some_and(|o| o.presets == PresetTick::Deep));
+    let asks = flags_where(&|d| d.asks_first);
+    let mut lines = vec![
+        HEAD.to_string(),
+        option("--apply", "Actually delete (default: dry run)."),
+        option(
+            "--preset quick|standard|deep",
+            "quick: no admin steps, no DISM (no UAC prompt).",
+        ),
+        more("standard: the default categories."),
+        more(&format!("deep: standard + --deep-clean + {}.", deep.join(" + "))),
+    ];
+    for o in STEPS.iter().filter_map(StepDef::opt_in) {
+        lines.push(option(o.flag, &format!("Opt-in: {}", o.help)));
+    }
+    lines.extend([
+        option(
+            "--older-than-days N",
+            &format!("Age threshold for --downloads (1-{MAX_DAYS}, default 90)."),
+        ),
+        option(
+            "--deep-clean",
+            "uv cache clean instead of prune; Cargo registry cache too.",
+        ),
+        option(
+            "--recycle-older-than-days N",
+            "Recycle Bin: only items deleted more than N days ago (0 = all, default).",
+        ),
+        option(
+            "--yes",
+            &format!("Answer YES to the confirmations of {}.", asks.join(" / ")),
+        ),
+        option(
+            "--no-elevate",
+            "Do not ask for administrator rights; admin-only categories are skipped.",
+        ),
+        option("--skip A,B", "Steps not to run. Cannot be combined with --only."),
+        option("--only A,B", "Run only these steps."),
+        option(
+            "--json",
+            "Print the result as JSON instead of the table. Never asks for administrator rights: run it \
+             from an elevated terminal for admin rows.",
+        ),
+        option("--help", "Show this help."),
+        String::new(),
+        wrapped("Step names:", 0, &format!("{}.", STEP_NAMES.join(", "))),
+        TAIL.to_string(),
+    ]);
+    lines.join("\n")
+}
 
 fn number(flag: &str, value: Option<String>, min: u32, max: u32) -> Result<u32, String> {
     let v = value.ok_or_else(|| format!("{flag} needs a number"))?;
@@ -92,16 +154,8 @@ pub fn parse(raw: &[String]) -> Result<Cli, String> {
         let mut value = || inline.clone().or_else(|| it.next());
         match flag.to_ascii_lowercase().as_str() {
             "--apply" => cli.apply = true,
-            "--downloads" => cli.downloads = true,
             "--older-than-days" => cli.older_than_days = number(&flag, value(), 1, MAX_DAYS)?,
-            "--shader-cache" => cli.shader_cache = true,
-            "--remove-previous-windows" => cli.remove_previous_windows = true,
-            "--compact-wsl" => cli.compact_wsl = true,
             "--deep-clean" => cli.deep_clean = true,
-            "--browser-cache" => cli.browser_cache = true,
-            "--app-cache" => cli.app_cache = true,
-            "--thumbnails" => cli.thumbnails = true,
-            "--custom-folders" => cli.custom_folders = true,
             "--recycle-older-than-days" => cli.recycle_older_than_days = number(&flag, value(), 0, MAX_DAYS)?,
             "--no-elevate" => cli.no_elevate = true,
             "--skip" => cli.skip.push(value().ok_or("--skip needs step names")?),
@@ -112,7 +166,11 @@ pub fn parse(raw: &[String]) -> Result<Cli, String> {
             "--help" | "-h" | "/?" => cli.help = true,
             "--elevated-child" => cli.elevated_child = true,
             "--original-sid" => cli.original_sid = Some(value().ok_or("--original-sid needs a value")?),
-            _ => return Err(format!("Unknown option '{arg}'. Use --help for the list.")),
+            other => match steps::by_flag(other) {
+                Some(d) if !cli.opt_ins.contains(&d.name) => cli.opt_ins.push(d.name),
+                Some(_) => {}
+                None => return Err(format!("Unknown option '{arg}'. Use --help for the list.")),
+            },
         }
     }
     Ok(cli)
@@ -129,7 +187,7 @@ mod tests {
     #[test]
     fn defaults_are_a_dry_run() {
         let c = p(&[]).unwrap();
-        assert!(!c.apply && !c.downloads && !c.json);
+        assert!(!c.apply && c.opt_ins.is_empty() && !c.json);
         assert_eq!(c.older_than_days, 90);
         assert_eq!(c.recycle_older_than_days, 0);
     }
@@ -151,7 +209,8 @@ mod tests {
             "--json",
         ])
         .unwrap();
-        assert!(c.apply && c.downloads && c.yes && c.json);
+        assert!(c.apply && c.yes && c.json);
+        assert_eq!(c.opt_ins, ["Downloads"]);
         assert_eq!(c.older_than_days, 120);
         assert_eq!(c.recycle_older_than_days, 7);
         assert_eq!(c.skip, vec!["Dism,Wsl", "Npm"]);
@@ -167,15 +226,37 @@ mod tests {
             "--custom-folders",
         ])
         .unwrap();
-        assert!(c.browser_cache && c.app_cache && c.thumbnails && c.custom_folders);
-        let d = p(&[]).unwrap();
-        assert!(!d.browser_cache && !d.app_cache && !d.thumbnails && !d.custom_folders);
+        assert_eq!(
+            c.opt_ins,
+            ["BrowserCache", "AppCache", "Thumbnails", "CustomFolders"]
+        );
+        let twice = p(&["--compact-wsl", "--shader-cache", "--COMPACT-WSL"]).unwrap();
+        assert_eq!(twice.opt_ins, ["Wsl", "ShaderCache"]);
     }
 
     #[test]
     fn help_names_every_step() {
+        let help = help();
         for s in pcclean_core::steps::STEP_NAMES {
-            assert!(HELP.contains(s), "--help misses {s}");
+            assert!(help.contains(s), "--help misses {s}");
+        }
+    }
+
+    #[test]
+    fn help_lists_every_opt_in_switch_and_fits_the_width() {
+        let help = help();
+        for d in STEPS.iter().filter(|d| d.is_opt_in()) {
+            let flag = d.opt_in().unwrap().flag;
+            assert!(
+                help.lines()
+                    .any(|l| l.starts_with(&format!("  {flag} ")) && l.contains("Opt-in: ")),
+                "--help has no line for {flag}"
+            );
+        }
+        assert!(help.contains("deep: standard + --deep-clean + --browser-cache + --app-cache"));
+        assert!(help.contains("--remove-previous-windows / --compact-wsl"));
+        for l in help.lines() {
+            assert!(l.len() <= HELP_WIDTH, "too long: {l}");
         }
     }
 
@@ -185,7 +266,8 @@ mod tests {
         for s in pcclean_core::steps::STEP_NAMES {
             assert!(README.contains(&format!("`{s}`")), "README misses step {s}");
         }
-        let flags: Vec<&str> = HELP
+        let help = help();
+        let flags: Vec<&str> = help
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
             .filter(|w| w.starts_with("--") && w.len() > 2)
             .collect();

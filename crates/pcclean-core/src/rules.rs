@@ -17,8 +17,8 @@ use crate::fsops::{is_dir_attr, is_reparse};
 use crate::paths::app_dir;
 use crate::util::{MAX_DAYS, wildcard_match, write_json_atomic};
 
-/// The steps that run rules. Built-in rules name theirs; the user's own rules run in [`CUSTOM_STEP`].
-pub const RULE_STEPS: [&str; 4] = ["BrowserCache", "AppCache", "Thumbnails", CUSTOM_STEP];
+/// The step that runs the user's own rules. Built-in rules name one of the other steps that run rules
+/// (see [`crate::steps::StepDef::runs_rules`]).
 pub const CUSTOM_STEP: &str = "CustomFolders";
 
 const BUILTIN_JSON: &str = include_str!("default-rules.json");
@@ -191,10 +191,9 @@ struct FileShape {
 
 fn builtin_step(step: Option<&str>) -> Result<&'static str, String> {
     let s = step.ok_or("a built-in rule needs a step")?;
-    RULE_STEPS
-        .iter()
-        .copied()
-        .find(|r| *r == s && *r != CUSTOM_STEP)
+    crate::steps::get(s)
+        .filter(|d| d.runs_rules() && d.name != CUSTOM_STEP)
+        .map(|d| d.name)
         .ok_or_else(|| format!("unknown step '{s}'"))
 }
 

@@ -1,7 +1,7 @@
 //! Which steps run (--skip / --only) and presets.
 
 use crate::ctx::Options;
-use crate::steps::{ADMIN_STEPS, STEP_NAMES};
+use crate::steps::{Kind, PresetTick, STEP_NAMES, STEPS, StepDef};
 
 /// Parses comma-separated step names (case-insensitive). Unknown names are an error.
 pub fn parse_step_list(values: &[String], param: &str) -> Result<Vec<&'static str>, String> {
@@ -74,29 +74,37 @@ impl Preset {
         }
     }
 
-    /// Applies the preset. Risky opt-ins (Downloads, previous Windows, WSL compaction) and the user's
-    /// custom folders are never switched on by a preset. Returns true when the preset needs no
-    /// administrator rights.
+    /// Whether the window's preset ticks `def`. The default steps are ticked (Quick leaves out the
+    /// admin ones); of the opt-ins, only Deep ticks the [`PresetTick::Deep`] ones. Risky opt-ins
+    /// (Downloads, previous Windows, WSL compaction) and the user's custom folders never are.
+    pub fn ticks(self, def: &StepDef) -> bool {
+        match def.kind {
+            Kind::Default(_) => !(self == Preset::Quick && def.admin),
+            Kind::OptIn(o) => self == Preset::Deep && o.presets == PresetTick::Deep,
+            Kind::Report(_) => false,
+        }
+    }
+
+    /// Deep also switches on uv's clean and Cargo's download cache.
+    pub fn deep_clean(self) -> bool {
+        self == Preset::Deep
+    }
+
+    /// Applies the preset to the console's options: Quick skips every admin step, Deep ticks its
+    /// opt-ins and the deep clean. Returns true when the preset needs no administrator rights.
     pub fn apply(self, opts: &mut Options, skip: &mut Vec<&'static str>) -> bool {
-        match self {
-            Preset::Quick => {
-                for s in ADMIN_STEPS {
-                    if !skip.contains(&s) {
-                        skip.push(s);
-                    }
-                }
-                true
+        for d in STEPS {
+            if self == Preset::Quick && d.admin && !skip.contains(&d.name) {
+                skip.push(d.name);
             }
-            Preset::Standard => false,
-            Preset::Deep => {
-                opts.deep_clean = true;
-                opts.shader_cache = true;
-                opts.browser_cache = true;
-                opts.app_cache = true;
-                opts.thumbnails = true;
-                false
+            if d.is_opt_in() && self.ticks(d) {
+                opts.opt_ins.insert(d.name);
             }
         }
+        if self.deep_clean() {
+            opts.deep_clean = true;
+        }
+        self == Preset::Quick
     }
 }
 
@@ -147,10 +155,10 @@ mod tests {
             let mut o = Options::default();
             let mut skip = Vec::new();
             p.apply(&mut o, &mut skip);
-            assert!(
-                !o.downloads && !o.remove_previous_windows && !o.compact_wsl && !o.custom_folders && !o.apply,
-                "{p:?}"
-            );
+            for risky in ["Downloads", "PreviousWindows", "Wsl", "CustomFolders"] {
+                assert!(!o.opted_in(risky), "{p:?} ticked {risky}");
+            }
+            assert!(!o.apply, "{p:?}");
         }
     }
 
@@ -159,28 +167,32 @@ mod tests {
         let mut o = Options::default();
         let mut skip = vec!["Npm"];
         assert!(Preset::Quick.apply(&mut o, &mut skip));
-        for s in ADMIN_STEPS {
-            assert!(skip.contains(&s));
-        }
-        assert!(skip.contains(&"Npm"));
+        assert_eq!(
+            skip,
+            [
+                "Npm",
+                "WindowsUpdate",
+                "DeliveryOptimization",
+                "PreviousWindows",
+                "Wsl",
+                "Dism"
+            ]
+        );
     }
 
     #[test]
     fn deep_adds_deep_clean_shader_and_app_caches() {
         let mut o = Options::default();
         assert!(!Preset::Deep.apply(&mut o, &mut Vec::new()));
-        assert!(o.deep_clean && o.shader_cache && o.browser_cache && o.app_cache && o.thumbnails);
+        assert!(o.deep_clean);
+        assert_eq!(
+            o.opt_ins.iter().copied().collect::<Vec<_>>(),
+            ["AppCache", "BrowserCache", "ShaderCache", "Thumbnails"]
+        );
         for p in [Preset::Quick, Preset::Standard] {
             let mut std_opts = Options::default();
             p.apply(&mut std_opts, &mut Vec::new());
-            assert!(
-                !std_opts.deep_clean
-                    && !std_opts.shader_cache
-                    && !std_opts.browser_cache
-                    && !std_opts.app_cache
-                    && !std_opts.thumbnails,
-                "{p:?}"
-            );
+            assert!(!std_opts.deep_clean && std_opts.opt_ins.is_empty(), "{p:?}");
         }
     }
 }

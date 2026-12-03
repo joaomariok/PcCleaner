@@ -5,6 +5,7 @@
 //! and counted, so a dry run is safe by construction and tests can prove no step tried to change
 //! anything.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,22 +20,16 @@ use crate::util::wildcard_match;
 pub struct Options {
     /// Actually delete. Without it every step only measures.
     pub apply: bool,
-    pub downloads: bool,
+    /// The ticked opt-in steps, by name (see [`crate::steps::STEPS`]). An opt-in step that is not
+    /// here only measures.
+    pub opt_ins: BTreeSet<&'static str>,
     /// Age threshold for Downloads, in days (1..=3650).
     pub older_than_days: u32,
-    pub shader_cache: bool,
-    pub remove_previous_windows: bool,
-    pub compact_wsl: bool,
     pub deep_clean: bool,
     /// Recycle Bin: only items deleted more than this many days ago; 0 = all (except this run's).
     pub recycle_older_than_days: u32,
     /// When this run started; Recycle Bin items deleted after it are always kept.
     pub run_start: SystemTime,
-    /// Opt-ins of the rule steps (browser caches, app caches, thumbnails, custom folders).
-    pub browser_cache: bool,
-    pub app_cache: bool,
-    pub thumbnails: bool,
-    pub custom_folders: bool,
     /// Folder rules in effect (built-in plus rules.json); see [`crate::rules::load`].
     pub rules: Vec<Rule>,
     /// Downloads files the user kept ticked; `None` = every listed file. A clean recycles only files
@@ -46,21 +41,21 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             apply: false,
-            downloads: false,
+            opt_ins: BTreeSet::new(),
             older_than_days: 90,
-            shader_cache: false,
-            remove_previous_windows: false,
-            compact_wsl: false,
             deep_clean: false,
             recycle_older_than_days: 0,
             run_start: SystemTime::now(),
-            browser_cache: false,
-            app_cache: false,
-            thumbnails: false,
-            custom_folders: false,
             rules: Vec::new(),
             downloads_picked: None,
         }
+    }
+}
+
+impl Options {
+    /// True if the opt-in step `step` is ticked.
+    pub fn opted_in(&self, step: &str) -> bool {
+        self.opt_ins.contains(step)
     }
 }
 

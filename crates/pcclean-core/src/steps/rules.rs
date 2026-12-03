@@ -1,28 +1,13 @@
 //! Steps that run folder rules (see [`crate::rules`]): browser caches, app caches, the thumbnail
-//! cache and the user's custom folders. All four are opt-in; one row per rule.
+//! cache and the user's custom folders. All of them are opt-in; one row per rule.
 
 use crate::ctx::Ctx;
 use crate::fsops::{list_files, remove_empty_dirs, remove_file_list};
 use crate::report::{Mode, Report, RowSpec};
 use crate::rules::{CUSTOM_STEP, Rule, resolve};
 
-pub fn browser_cache(ctx: &Ctx, report: &mut Report) {
-    run_rules(ctx, report, "BrowserCache", ctx.opts.browser_cache);
-}
-
-pub fn app_cache(ctx: &Ctx, report: &mut Report) {
-    run_rules(ctx, report, "AppCache", ctx.opts.app_cache);
-}
-
-pub fn thumbnails(ctx: &Ctx, report: &mut Report) {
-    run_rules(ctx, report, "Thumbnails", ctx.opts.thumbnails);
-}
-
-pub fn custom_folders(ctx: &Ctx, report: &mut Report) {
-    run_rules(ctx, report, CUSTOM_STEP, ctx.opts.custom_folders);
-}
-
-fn run_rules(ctx: &Ctx, report: &mut Report, step: &'static str, on: bool) {
+/// Runs the rules that name `step`; they clean only when the step is ticked (`on`).
+pub(crate) fn run_rules(ctx: &Ctx, report: &mut Report, step: &'static str, on: bool) {
     for rule in ctx.opts.rules.iter().filter(|r| r.step == step) {
         if ctx.ui.cancelled() {
             break;

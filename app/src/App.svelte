@@ -81,7 +81,8 @@
   /** Downloads files the user unticked since the last scan (everything else is recycled). */
   const unticked = new SvelteSet<string>();
 
-  const order = $derived(boot ? boot.steps.map((s) => s.name) : []);
+  const steps = $derived(boot?.steps ?? []);
+  const order = $derived(steps.map((s) => s.name));
   const admin = $derived(boot?.admin ?? false);
   const blocked = $derived(boot?.blocked ?? null);
   const ticked = $derived(new Set(request.steps));
@@ -136,7 +137,7 @@
         busy.step = e.step;
         busy.done = e.index;
         busy.total = e.total;
-        busy.text = label(e.step);
+        busy.text = label(steps, e.step);
         break;
       case "step":
         busy.text = e.text;
@@ -311,7 +312,7 @@
 
   {#if cleaned && boot}
     <main>
-      <Results outcome={cleaned} logDir={boot.logDir} onOpen={openPath} onRescan={rescan} />
+      <Results outcome={cleaned} {steps} logDir={boot.logDir} onOpen={openPath} onRescan={rescan} />
     </main>
   {:else if boot}
     <section class="toolbar">
@@ -349,25 +350,25 @@
       <ul class="steps">
         {#each groups as g (g.info.name)}
           {@const name = g.info.name}
-          {@const hint = stepHint(name, request)}
+          {@const hint = stepHint(g.info, request)}
           <li class="step" class:running={busy?.step === name} class:off={!ticked.has(name)}>
             <input
               type="checkbox"
-              aria-label={label(name)}
+              aria-label={label(steps, name)}
               checked={ticked.has(name)}
               disabled={locked}
               onchange={(e) => (request = toggleStep(request, name, e.currentTarget.checked))}
             />
             <div class="what">
               <div class="title">
-                <span>{label(name)}</span>
+                <span>{label(steps, name)}</span>
                 {#if g.info.optIn}<span class="badge">opt-in</span>{/if}
                 {#if g.info.admin && !admin}<span class="badge admin">admin</span>{/if}
                 {#if busy?.step === name}<span class="spinner" aria-label="running"></span>{/if}
               </div>
               {#if hint}<div class="hint">{hint}</div>{/if}
               {#each g.rows as r, i (i)}
-                {@const note = displayNote(r.note)}
+                {@const note = displayNote(r.note, steps)}
                 <div class="row">
                   <span class="cat">{r.category}</span>
                   {#if note}<span class="note" class:warn={r.needsAdmin}>{note}</span>{/if}
@@ -421,14 +422,14 @@
       </ul>
 
       {#if reportOnly.length}
-        <h2 class="section">{label("Report")}</h2>
+        <h2 class="section">{label(steps, "Report")}</h2>
         <ul class="steps">
           {#each reportOnly as r, i (i)}
             <li class="step report">
               <span></span>
               <div class="what">
                 <div class="title">{r.category}</div>
-                <div class="hint">{displayNote(r.note)}</div>
+                <div class="hint">{displayNote(r.note, steps)}</div>
               </div>
               <div class="size">{formatSize(r.foundBytes)}</div>
               <div class="act">

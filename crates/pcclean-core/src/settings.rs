@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::paths::app_dir;
-use crate::session::{REPORT_STEP, Request};
-use crate::steps::STEP_NAMES;
+use crate::session::Request;
+use crate::steps::STEPS;
 use crate::util::{MAX_DAYS, write_json_atomic};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,7 +34,9 @@ pub fn load(path: &Path) -> Settings {
     let defaults = Request::default();
     let sel = &mut s.selection;
     sel.steps.retain(|t| {
-        !t.eq_ignore_ascii_case(REPORT_STEP) && STEP_NAMES.iter().any(|s| s.eq_ignore_ascii_case(t))
+        STEPS
+            .iter()
+            .any(|d| !d.is_report() && d.name.eq_ignore_ascii_case(t))
     });
     if !(1..=MAX_DAYS).contains(&sel.older_than_days) {
         sel.older_than_days = defaults.older_than_days;

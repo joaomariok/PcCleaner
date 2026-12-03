@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::ctx::Ctx;
 use crate::report::Report;
 use crate::selection::Selection;
-use crate::steps::{STEP_NAMES, run_step};
+use crate::steps::{STEPS, StepDef, run_step};
 use crate::sys::DriveKind;
 
 /// Free space of every connected local drive (fixed and removable), keyed by `C:`.
@@ -24,17 +24,17 @@ pub fn run(ctx: &Ctx, selection: &Selection) -> Report {
         ctx.log(&format!("STEPS not run: {}", report.not_run.join(", ")));
     }
     report.free_before = drive_free(ctx);
-    let steps: Vec<&'static str> = STEP_NAMES.iter().copied().filter(|s| selection.runs(s)).collect();
-    for (i, name) in steps.iter().copied().enumerate() {
+    let steps: Vec<&StepDef> = STEPS.iter().filter(|d| selection.runs(d.name)).collect();
+    for (i, def) in steps.iter().enumerate() {
         if ctx.ui.cancelled() {
             report.cancelled = true;
             ctx.log("CANCELLED by user");
             break;
         }
-        ctx.ui.begin(name, i, steps.len());
+        ctx.ui.begin(def.name, i, steps.len());
         let first_row = report.rows.len();
-        run_step(ctx, &mut report, name);
-        ctx.ui.finished(name, &report.rows[first_row..]);
+        run_step(ctx, &mut report, def);
+        ctx.ui.finished(def.name, &report.rows[first_row..]);
     }
     report.free_after = drive_free(ctx);
     report

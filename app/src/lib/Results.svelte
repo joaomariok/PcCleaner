@@ -1,14 +1,20 @@
 <script lang="ts">
-  import type { Outcome } from "./api";
+  import type { Outcome, StepInfo } from "./api";
   import { displayNote, driveChanges, formatSize } from "./model";
 
   let {
     outcome,
+    steps,
     logDir,
     onOpen,
     onRescan,
-  }: { outcome: Outcome; logDir: string; onOpen: (path: string) => void; onRescan: () => void } =
-    $props();
+  }: {
+    outcome: Outcome;
+    steps: StepInfo[];
+    logDir: string;
+    onOpen: (path: string) => void;
+    onRescan: () => void;
+  } = $props();
 
   const changes = $derived(driveChanges(outcome.report.freeBefore, outcome.report.freeAfter));
 </script>
@@ -31,7 +37,7 @@
           <td class="num">{formatSize(r.foundBytes)}</td>
           <td class="num">{formatSize(r.freedBytes)}</td>
           <td class="note">
-            {displayNote(r.note)}{#if r.skipped}<span class="muted"> · {r.skipped} skipped (in use)</span>{/if}
+            {displayNote(r.note, steps)}{#if r.skipped}<span class="muted"> · {r.skipped} skipped (in use)</span>{/if}
           </td>
         </tr>
       {/each}

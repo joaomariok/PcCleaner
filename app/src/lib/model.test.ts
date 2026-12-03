@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import type { Outcome, Presets, Request, Row, StepInfo } from "./api";
 import {
-  STEP_LABELS,
   ageDays,
   applyPreset,
   cleanBlocker,
@@ -11,6 +10,7 @@ import {
   driveChanges,
   formatSize,
   groupRows,
+  label,
   matchPreset,
   pickedDownloads,
   presetFreeSteps,
@@ -20,28 +20,34 @@ import {
   requestError,
   scanIsStale,
   selectedBytes,
+  stepHint,
   toggleStep,
 } from "./model";
 
-const NAMES = [
-  "Temp", "Dumps", "WindowsUpdate", "DeliveryOptimization", "Npm", "Pnpm", "Pip", "Yarn", "Bun",
-  "Go", "Conda", "Cargo", "NuGet", "VSCode", "Ipch", "Scoop", "Uv", "CapCut", "BrowserCache", "AppCache",
-  "Thumbnails", "CustomFolders", "Downloads",
-  "ShaderCache", "PreviousWindows", "Wsl", "Dism", "RecycleBin", "Report",
+function info(name: string, label: string, extra: Partial<StepInfo> = {}): StepInfo {
+  return {
+    name, label, hint: "", admin: false, optIn: false, onDemand: false, reportOnly: false, presetFree: false,
+    asksFirst: false, cliFlag: null, ...extra,
+  };
+}
+
+// A few steps shaped like the engine's (the engine's own list is checked by its Rust tests).
+const STEPS: StepInfo[] = [
+  info("Temp", "Temporary files"),
+  info("WindowsUpdate", "Windows Update cache", { admin: true }),
+  info("Npm", "npm cache"),
+  info("Pip", "pip cache"),
+  info("BrowserCache", "Browser caches", { optIn: true, cliFlag: "--browser-cache" }),
+  info("CustomFolders", "Custom folders", { optIn: true, presetFree: true, cliFlag: "--custom-folders" }),
+  info("Downloads", "Old Downloads", { optIn: true, cliFlag: "--downloads" }),
+  info("ShaderCache", "GPU shader caches", { optIn: true, cliFlag: "--shader-cache", hint: "Games rebuild these." }),
+  info("Wsl", "WSL disk compaction", { optIn: true, admin: true, asksFirst: true, cliFlag: "--compact-wsl" }),
+  info("Dism", "Windows component store (DISM)", { admin: true, onDemand: true }),
+  info("RecycleBin", "Recycle Bin"),
+  info("Report", "Not cleaned: manage these yourself", { reportOnly: true }),
 ];
-const ADMIN = ["WindowsUpdate", "DeliveryOptimization", "PreviousWindows", "Wsl", "Dism"];
-const OPT_IN = [
-  "BrowserCache", "AppCache", "Thumbnails", "CustomFolders", "Downloads", "ShaderCache", "PreviousWindows", "Wsl",
-];
+const NAMES = STEPS.map((s) => s.name);
 const FREE = ["CustomFolders"];
-const STEPS: StepInfo[] = NAMES.map((name) => ({
-  name,
-  admin: ADMIN.includes(name),
-  optIn: OPT_IN.includes(name),
-  onDemand: name === "Dism",
-  reportOnly: name === "Report",
-  presetFree: FREE.includes(name),
-}));
 
 function row(step: string, category: string, found: number | null, extra: Partial<Row> = {}): Row {
   return {
@@ -54,16 +60,25 @@ function req(steps: string[], extra: Partial<Request> = {}): Request {
   return { steps, deepClean: false, olderThanDays: 90, recycleOlderThanDays: 0, ...extra };
 }
 
-const standard = NAMES.filter((n) => n !== "Report" && !OPT_IN.includes(n));
+const standard = STEPS.filter((s) => !s.reportOnly && !s.optIn);
 const PRESETS: Presets = {
-  quick: req(standard.filter((n) => !ADMIN.includes(n))),
-  standard: req(standard),
-  deep: req([...standard, "BrowserCache", "AppCache", "Thumbnails", "ShaderCache"], { deepClean: true }),
+  quick: req(standard.filter((s) => !s.admin).map((s) => s.name)),
+  standard: req(standard.map((s) => s.name)),
+  deep: req([...standard.map((s) => s.name), "BrowserCache", "ShaderCache"], { deepClean: true }),
 };
 
-describe("labels", () => {
-  it("has a label for every engine step", () => {
-    for (const n of NAMES) expect(STEP_LABELS[n], n).toBeTruthy();
+describe("labels and hints", () => {
+  it("come from the engine's step list, except the hints the ages decide", () => {
+    expect(label(STEPS, "Wsl")).toBe("WSL disk compaction");
+    expect(label(STEPS, "Unknown")).toBe("Unknown");
+    expect(stepHint(STEPS[7], req([]))).toBe("Games rebuild these.");
+    expect(stepHint(STEPS[0], req([]))).toBe("");
+    expect(stepHint(info("Downloads", "Old Downloads"), req([], { olderThanDays: 30 }))).toBe(
+      "Moves files older than 30 days to the Recycle Bin.",
+    );
+    const bin = info("RecycleBin", "Recycle Bin");
+    expect(stepHint(bin, req([]))).toBe("Empties it completely.");
+    expect(stepHint(bin, req([], { recycleOlderThanDays: 7 }))).toBe("Empties items deleted more than 7 days ago.");
   });
 });
 
@@ -81,16 +96,16 @@ describe("formatSize", () => {
 
 describe("displayNote", () => {
   it("drops CLI flag hints and names flags mentioned in sentences", () => {
-    expect(displayNote("--shader-cache")).toBe("");
-    expect(displayNote("--downloads; 3 cloud/link items skipped")).toBe("3 cloud/link items skipped");
-    expect(displayNote("2 disks; found = file size, not reclaimable; --compact-wsl")).toBe(
+    expect(displayNote("--shader-cache", STEPS)).toBe("");
+    expect(displayNote("--downloads; 3 cloud/link items skipped", STEPS)).toBe("3 cloud/link items skipped");
+    expect(displayNote("2 disks; found = file size, not reclaimable; --compact-wsl", STEPS)).toBe(
       "2 disks; found = file size, not reclaimable",
     );
-    expect(displayNote("docker builder prune, then --compact-wsl")).toBe(
+    expect(displayNote("docker builder prune, then --compact-wsl", STEPS)).toBe(
       "docker builder prune, then WSL disk compaction",
     );
-    expect(displayNote("needs admin")).toBe("needs admin");
-    expect(displayNote("")).toBe("");
+    expect(displayNote("needs admin", STEPS)).toBe("needs admin");
+    expect(displayNote("", STEPS)).toBe("");
   });
 });
 

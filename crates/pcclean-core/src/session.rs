@@ -14,31 +14,13 @@ use serde::{Deserialize, Serialize};
 use crate::ctx::{Ctx, LogSink, Options, Ui};
 use crate::engine;
 use crate::report::{Report, Row, Totals};
-use crate::rules::{self, CUSTOM_STEP};
+use crate::rules;
 pub use crate::run::RunEnv;
 use crate::run::execute;
 use crate::selection::{Preset, Selection};
-use crate::steps::{ADMIN_STEPS, STEP_NAMES};
+use crate::steps::{self, PresetTick, STEPS, StepDef};
 use crate::sys::Sys;
 use crate::util::MAX_DAYS;
-
-/// Steps that only clean when ticked; a preset never ticks Downloads, PreviousWindows or Wsl.
-pub const OPT_IN_STEPS: [&str; 8] = [
-    "BrowserCache",
-    "AppCache",
-    "Thumbnails",
-    CUSTOM_STEP,
-    "Downloads",
-    "ShaderCache",
-    "PreviousWindows",
-    "Wsl",
-];
-/// The user's own folders: a preset neither ticks nor unticks this step.
-pub const PRESET_FREE_STEP: &str = CUSTOM_STEP;
-/// Slow (minutes); measured only when the user asks, never by a scan.
-pub const ON_DEMAND_STEP: &str = "Dism";
-/// Measured by every scan, never cleaned.
-pub const REPORT_STEP: &str = "Report";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -70,18 +52,14 @@ impl Default for Request {
 impl Request {
     /// Ticked steps that exist, in run order. The report step is never cleaned, so never ticked.
     pub fn ticked(&self) -> Vec<&'static str> {
-        STEP_NAMES
-            .iter()
-            .copied()
-            .filter(|s| *s != REPORT_STEP && self.steps.iter().any(|t| t.eq_ignore_ascii_case(s)))
-            .collect()
+        steps::names_where(|d| !d.is_report() && self.steps.iter().any(|t| t.eq_ignore_ascii_case(d.name)))
     }
 
     pub fn validate(&self) -> Result<(), String> {
         if let Some(bad) = self
             .steps
             .iter()
-            .find(|t| !STEP_NAMES.iter().any(|s| s.eq_ignore_ascii_case(t)))
+            .find(|t| !STEPS.iter().any(|d| d.name.eq_ignore_ascii_case(t)))
         {
             return Err(format!("Unknown step '{bad}'."));
         }
@@ -98,32 +76,28 @@ impl Request {
         Ok(())
     }
 
-    /// Engine options. Ticked opt-in steps switch their flag on.
+    /// Engine options. The ticked opt-in steps are the run's opt-ins.
     pub fn options(&self, apply: bool, run_start: std::time::SystemTime) -> Options {
-        let ticked = self.ticked();
-        let on = |s: &str| ticked.contains(&s);
         Options {
             apply,
-            downloads: on("Downloads"),
+            opt_ins: self
+                .ticked()
+                .into_iter()
+                .filter(|s| steps::get(s).is_some_and(StepDef::is_opt_in))
+                .collect(),
             older_than_days: self.older_than_days,
-            shader_cache: on("ShaderCache"),
-            remove_previous_windows: on("PreviousWindows"),
-            compact_wsl: on("Wsl"),
             deep_clean: self.deep_clean,
             recycle_older_than_days: self.recycle_older_than_days,
             run_start,
-            browser_cache: on("BrowserCache"),
-            app_cache: on("AppCache"),
-            thumbnails: on("Thumbnails"),
-            custom_folders: on(CUSTOM_STEP),
             ..Options::default()
         }
     }
 
     pub fn selection(&self, kind: Kind) -> Result<Selection, String> {
+        let on_demand = steps::names_where(|d| d.on_demand);
         match kind {
-            Kind::Scan => Selection::new(vec![ON_DEMAND_STEP], Vec::new()),
-            Kind::Analyze => Selection::new(Vec::new(), vec![ON_DEMAND_STEP]),
+            Kind::Scan => Selection::new(on_demand, Vec::new()),
+            Kind::Analyze => Selection::new(Vec::new(), on_demand),
             Kind::Clean => {
                 let ticked = self.ticked();
                 if ticked.is_empty() {
@@ -135,31 +109,17 @@ impl Request {
     }
 }
 
-/// The ticks and options a preset stands for, derived from [`Preset::apply`].
+/// The ticks and options a preset stands for (see [`Preset::ticks`]), with the default ages.
 pub fn preset_request(preset: Preset) -> Request {
-    let mut opts = Options::default();
-    let mut skip = Vec::new();
-    preset.apply(&mut opts, &mut skip);
-    let opt_in_on = |s: &str| match s {
-        "Downloads" => opts.downloads,
-        "ShaderCache" => opts.shader_cache,
-        "PreviousWindows" => opts.remove_previous_windows,
-        "Wsl" => opts.compact_wsl,
-        "BrowserCache" => opts.browser_cache,
-        "AppCache" => opts.app_cache,
-        "Thumbnails" => opts.thumbnails,
-        CUSTOM_STEP => opts.custom_folders,
-        _ => true,
-    };
+    let defaults = Options::default();
     Request {
-        steps: STEP_NAMES
-            .iter()
-            .filter(|s| **s != REPORT_STEP && !skip.contains(s) && opt_in_on(s))
-            .map(|s| s.to_string())
+        steps: steps::names_where(|d| preset.ticks(d))
+            .into_iter()
+            .map(String::from)
             .collect(),
-        deep_clean: opts.deep_clean,
-        older_than_days: opts.older_than_days,
-        recycle_older_than_days: opts.recycle_older_than_days,
+        deep_clean: preset.deep_clean(),
+        older_than_days: defaults.older_than_days,
+        recycle_older_than_days: defaults.recycle_older_than_days,
     }
 }
 
@@ -168,24 +128,34 @@ pub fn preset_request(preset: Preset) -> Request {
 #[serde(rename_all = "camelCase")]
 pub struct StepInfo {
     pub name: &'static str,
+    pub label: &'static str,
+    /// Empty for the steps whose hint the window builds from its options.
+    pub hint: &'static str,
     pub admin: bool,
     pub opt_in: bool,
     pub on_demand: bool,
     pub report_only: bool,
     /// Presets leave this step's tick as it is (the user's custom folders).
     pub preset_free: bool,
+    pub asks_first: bool,
+    /// The console switch of an opt-in step; the engine's notes mention it.
+    pub cli_flag: Option<&'static str>,
 }
 
 pub fn step_infos() -> Vec<StepInfo> {
-    STEP_NAMES
+    STEPS
         .iter()
-        .map(|&name| StepInfo {
-            name,
-            admin: ADMIN_STEPS.contains(&name),
-            opt_in: OPT_IN_STEPS.contains(&name),
-            on_demand: name == ON_DEMAND_STEP,
-            report_only: name == REPORT_STEP,
-            preset_free: name == PRESET_FREE_STEP,
+        .map(|d| StepInfo {
+            name: d.name,
+            label: d.label,
+            hint: d.hint,
+            admin: d.admin,
+            opt_in: d.is_opt_in(),
+            on_demand: d.on_demand,
+            report_only: d.is_report(),
+            preset_free: d.opt_in().is_some_and(|o| o.presets == PresetTick::LeftAlone),
+            asks_first: d.asks_first,
+            cli_flag: d.opt_in().map(|o| o.flag),
         })
         .collect()
 }

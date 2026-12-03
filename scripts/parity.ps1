@@ -126,9 +126,12 @@ foreach ($l in Get-Content -LiteralPath $scriptLog.FullName -Encoding UTF8) {
 Wait-ServicingIdle
 Write-Host '== pcclean-cli dry run' -ForegroundColor Cyan
 $cliArgs = @('--no-elevate', '--json') + $cliExtra
-# The folder-rule steps are new in the app; the script has no rows to compare them with.
+# The retired script's steps. It will never gain one, so a step added to the app needs no change here:
+# the script has no rows to compare it with.
+$scriptSteps = 'Temp,Dumps,WindowsUpdate,DeliveryOptimization,Npm,Pnpm,Pip,Yarn,Bun,Go,Conda,Cargo,NuGet,' +
+    'VSCode,Ipch,Scoop,Uv,CapCut,Downloads,ShaderCache,PreviousWindows,Wsl,Dism,RecycleBin,Report'
 if ($onlyText) { $cliArgs += @('--only', $onlyText) }
-else { $cliArgs += @('--skip', 'BrowserCache,AppCache,Thumbnails,CustomFolders') }
+else { $cliArgs += @('--only', $scriptSteps) }
 $json = (& $cli @cliArgs 2>$null) -join "`n" | ConvertFrom-Json
 if (-not $json) { throw "pcclean-cli produced no JSON (exit $LASTEXITCODE)" }
 function Format-GB($Bytes) {

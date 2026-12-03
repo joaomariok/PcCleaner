@@ -4,8 +4,9 @@ use std::fs;
 use std::path::Path;
 
 use crate::ctx::Options;
+use crate::report::{Mode, Row};
 use crate::rules::{self, Rule, rules_path};
-use crate::steps::STEP_NAMES;
+use crate::steps::{self, STEP_NAMES, StepDef};
 use crate::sys::{CmdOutput, Hive, RegValues};
 use crate::testing::{FakeSys, TestUi, junction, run_with, write_file};
 
@@ -145,18 +146,12 @@ pub(crate) fn machine_rules(sys: &FakeSys) -> Vec<Rule> {
     loaded.rules
 }
 
+/// Every opt-in step of the engine ticked, so a new one is covered without touching this test.
 fn every_opt_in(sys: &FakeSys) -> Options {
     Options {
         apply: false,
-        downloads: true,
-        shader_cache: true,
-        remove_previous_windows: true,
-        compact_wsl: true,
+        opt_ins: steps::names_where(StepDef::is_opt_in).into_iter().collect(),
         deep_clean: true,
-        browser_cache: true,
-        app_cache: true,
-        thumbnails: true,
-        custom_folders: true,
         rules: machine_rules(sys),
         ..Options::default()
     }
@@ -219,6 +214,64 @@ fn dry_run_changes_nothing_with_every_step_and_opt_in() {
         assert!(sys.downloads.clone().unwrap().join("old.zip").exists());
         assert!(t.path().join(r"custom\build\old.obj").exists());
     }
+}
+
+/// The opt-in steps, written out here rather than taken from the engine, so the tests below check the
+/// engine's wiring against an independent list.
+const OPT_INS: [&str; 8] = [
+    "BrowserCache",
+    "AppCache",
+    "Thumbnails",
+    "CustomFolders",
+    "Downloads",
+    "ShaderCache",
+    "PreviousWindows",
+    "Wsl",
+];
+
+/// The rich machine's rules, with only the `on` opt-ins ticked.
+fn opts_with(sys: &FakeSys, on: &[&'static str]) -> Options {
+    Options {
+        opt_ins: on.iter().copied().collect(),
+        rules: machine_rules(sys),
+        ..Options::default()
+    }
+}
+
+#[test]
+fn each_opt_in_tick_switches_on_its_own_step_only() {
+    let t = tempfile::tempdir().unwrap();
+    let sys = rich_machine(t.path(), true);
+    for on in OPT_INS {
+        let run = run_with(&sys, &opts_with(&sys, &[on]), &TestUi::default(), &OPT_INS);
+        for step in OPT_INS {
+            let rows: Vec<&Row> = run.report.rows.iter().filter(|r| r.step == step).collect();
+            assert!(!rows.is_empty(), "{step} reported no row");
+            let want = if step == on { Mode::OptIn } else { Mode::OptInOff };
+            for r in rows {
+                assert_eq!(r.mode, want, "with {on} ticked: row '{}' of {step}", r.category);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_apply_run_of_unticked_opt_ins_changes_nothing() {
+    let t = tempfile::tempdir().unwrap();
+    let sys = rich_machine(t.path(), true);
+    let opts = Options {
+        apply: true,
+        ..opts_with(&sys, &[])
+    };
+    let ui = TestUi::answering(true);
+    let run = run_with(&sys, &opts, &ui, &OPT_INS);
+    assert_eq!(sys.change_log(), Vec::<String>::new());
+    assert!(
+        ui.confirms.lock().unwrap().is_empty(),
+        "nothing ticked, nothing asked"
+    );
+    assert_eq!(run.blocked, 0);
+    assert!(run.report.rows.iter().all(|r| r.mode == Mode::OptInOff));
 }
 
 #[test]

@@ -105,7 +105,7 @@ fn run() -> i32 {
         Err(e) => return fail(&e),
     };
     if cli.help {
-        println!("{}", args::HELP);
+        println!("{}", args::help());
         return 0;
     }
 
@@ -123,18 +123,11 @@ fn run() -> i32 {
     }
     let mut opts = Options {
         apply: cli.apply,
-        downloads: cli.downloads,
+        opt_ins: cli.opt_ins.iter().copied().collect(),
         older_than_days: cli.older_than_days,
-        shader_cache: cli.shader_cache,
-        remove_previous_windows: cli.remove_previous_windows,
-        compact_wsl: cli.compact_wsl,
         deep_clean: cli.deep_clean,
         recycle_older_than_days: cli.recycle_older_than_days,
         run_start: SystemTime::now(),
-        browser_cache: cli.browser_cache,
-        app_cache: cli.app_cache,
-        thumbnails: cli.thumbnails,
-        custom_folders: cli.custom_folders,
         ..Options::default()
     };
     // --json never relaunches: the JSON would go to the new elevated window, not to the caller.
@@ -220,7 +213,7 @@ fn run() -> i32 {
         lock_name: LOCK_NAME,
     };
     let start = format!("args={}", raw.join(" "));
-    let (apply, downloads, older_than_days) = (opts.apply, opts.downloads, opts.older_than_days);
+    let (apply, downloads, older_than_days) = (opts.apply, opts.opted_in("Downloads"), opts.older_than_days);
     let done = match execute(&env, opts, &selection, loaded, &start, &ui) {
         Ok(d) => d,
         Err(e @ RunError::Busy) => {

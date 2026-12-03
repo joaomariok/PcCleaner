@@ -221,7 +221,7 @@ pub fn delivery_optimization(ctx: &Ctx, report: &mut Report) {
     );
 }
 
-pub fn shader_cache(ctx: &Ctx, report: &mut Report) {
+pub fn shader_cache(ctx: &Ctx, report: &mut Report, on: bool) {
     let local = ctx.env_path("LOCALAPPDATA");
     let profile = ctx.env_path("USERPROFILE");
     let paths = some_paths([
@@ -235,7 +235,6 @@ pub fn shader_cache(ctx: &Ctx, report: &mut Report) {
         join(local, r"Intel\ShaderCache"),
         join(profile, r"AppData\LocalLow\Intel\ShaderCache"),
     ]);
-    let on = ctx.opts.shader_cache;
     let mut c = FileCategory::new("GPU shader caches", "ShaderCache", paths);
     c.mode = Mode::opt_in(on);
     c.enabled = on;
@@ -246,10 +245,9 @@ pub fn shader_cache(ctx: &Ctx, report: &mut Report) {
 const VOLUME_CACHES: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches";
 const CLEANMGR_HANDLERS: [&str; 2] = ["Previous Installations", "Temporary Setup Files"];
 
-pub fn previous_windows(ctx: &Ctx, report: &mut Report) {
+pub fn previous_windows(ctx: &Ctx, report: &mut Report, on: bool) {
     const NAME: &str = "Previous Windows install";
     ctx.ui.step("Previous Windows installations");
-    let on = ctx.opts.remove_previous_windows;
     let mode = Mode::opt_in(on);
     let row = || RowSpec::new(NAME, mode);
     let prev: Vec<PathBuf> = system_root(ctx)

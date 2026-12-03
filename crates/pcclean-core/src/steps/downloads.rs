@@ -9,7 +9,7 @@ use crate::fsops::list_files;
 use crate::report::{ListedFile, Mode, Report, RowSpec};
 use crate::util::format_gb;
 
-pub fn downloads(ctx: &Ctx, report: &mut Report) {
+pub fn downloads(ctx: &Ctx, report: &mut Report, on: bool) {
     ctx.ui.step("Downloads");
     let days = ctx.opts.older_than_days;
     let name = format!("Downloads (>{days} days)");
@@ -20,7 +20,7 @@ pub fn downloads(ctx: &Ctx, report: &mut Report) {
         report.add(
             ctx,
             "Downloads",
-            RowSpec::new(&name, Mode::opt_in(ctx.opts.downloads))
+            RowSpec::new(&name, Mode::opt_in(on))
                 .note("Downloads folder not found")
                 .no_total(),
         );
@@ -44,9 +44,9 @@ pub fn downloads(ctx: &Ctx, report: &mut Report) {
         })
         .collect();
 
-    if !(ctx.apply() && ctx.opts.downloads) {
+    if !(ctx.apply() && on) {
         let note = format!("--downloads{cloud_note}");
-        let spec = RowSpec::new(&name, Mode::opt_in(ctx.opts.downloads))
+        let spec = RowSpec::new(&name, Mode::opt_in(on))
             .found(Some(found))
             .note(&note)
             .no_total()

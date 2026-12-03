@@ -463,7 +463,7 @@ fn downloads_go_to_the_recycle_bin_and_stay_out_of_the_total() {
     junction(&dl.join("OneDriveLink"), &target);
     let opts = Options {
         apply: true,
-        downloads: true,
+        opt_ins: ["Downloads"].into(),
         ..Options::default()
     };
     let run = run_with(&sys, &opts, &TestUi::default(), &["Downloads"]);
@@ -599,7 +599,7 @@ fn wsl_compaction_needs_confirmation_and_quiet_container_apps() {
     let mut sys = wsl_fixture(t.path());
     let opts = Options {
         apply: true,
-        compact_wsl: true,
+        opt_ins: ["Wsl"].into(),
         ..Options::default()
     };
     let run = run_with(&sys, &opts, &TestUi::answering(false), &["Wsl"]);
@@ -628,7 +628,7 @@ fn wsl_failed_compaction_runs_a_detach_only_pass() {
     });
     let opts = Options {
         apply: true,
-        compact_wsl: true,
+        opt_ins: ["Wsl"].into(),
         ..Options::default()
     };
     let run = run_with(&sys, &opts, &TestUi::answering(true), &["Wsl"]);
@@ -706,7 +706,7 @@ fn previous_windows_asks_first_and_cleans_through_cleanmgr() {
     sys.respond(|_, _| CmdOutput::ok(&[]));
     let opts = Options {
         apply: true,
-        remove_previous_windows: true,
+        opt_ins: ["PreviousWindows"].into(),
         ..Options::default()
     };
 

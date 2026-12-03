@@ -50,17 +50,17 @@ The workspace has four parts:
   is set, and each refusal is logged as `BLOCKED` and counted.
 - Steps make every change through `Ctx` and the `fsops` helpers built on it. That keeps a dry run
   safe by construction, and `dry_run_changes_nothing_with_every_step_and_opt_in` proves it.
-- `engine::run` runs the selected steps in `STEP_NAMES` order and collects their rows into a
-  `Report`.
+- `engine::run` runs the selected steps in `STEPS` order, hands each opt-in step whether it is
+  ticked, and collects their rows into a `Report`.
 
 **Two front doors.**
-- The CLI builds `Options` and a `Selection` from its flags and calls `engine::run` directly.
+- The CLI builds `Options` and a `Selection` from its flags.
 - The window goes through `session.rs`. One `Request` (the ticked steps and options) drives a Scan,
   an on-demand DISM Analyze or a Clean, so a scan measures with the options the clean will use.
 - A Clean also takes `Picks`: the Downloads files left ticked and the rules digest. It refuses to
   run if the rules changed since the scan.
-- Both front doors hold the `Global\PcClean` mutex (`instance.rs`), so only one run happens at a
-  time.
+- Both then call `run::execute`. It takes the `Global\PcClean` mutex (`instance.rs`) before it opens
+  the log, so only one run happens at a time and a refused run writes no log.
 
 **Elevation.** Both front doors start unelevated and relaunch through UAC with
 `--elevated-child --original-sid <SID>`. The child refuses to run as a different account
@@ -82,23 +82,21 @@ The workspace has four parts:
 
 ## Adding or renaming a step
 
-The step list is repeated across the workspace. Update every place:
+A step is described once, in `STEPS` in `steps/mod.rs`. The run order, presets, CLI switches and
+`--help`, and the window's labels and hints all come from it. To add one:
 
-- `steps/mod.rs`: `STEP_NAMES` (the order is the run order), `run_step`, and `ADMIN_STEPS` if the
-  step needs admin.
-- If the step is opt-in, also update:
-  - the flag in `Options` (`ctx.rs`)
-  - `OPT_IN_STEPS` and `Request::options` in `session.rs`
-  - presets in `selection.rs`
-  - the CLI flag and `HELP` in `args.rs`, and the `Options` that `pcclean-cli/src/main.rs` builds
+- Add its entry to `STEPS`, in run order: name, label, what runs it, and as needed `.admin()`,
+  `.hint()`, `.on_demand()`, `.asks_first()`. An opt-in step also needs its switch, `--help` text and
+  `PresetTick`. Its function then takes `on: bool`, whether it is ticked. A step that runs folder rules
+  uses `OptInRun::Rules` and needs no code.
+- Write the step function.
+- `rich_machine` in `tests/dry_run.rs` must give the step something to report, because the dry-run
+  test wants a row from every step.
+- Tests in `steps/mod.rs` pin today's admin, opt-in, preset and switch lists. Update them on purpose.
 - `README.md`: the categories table and any new flag. `help_names_every_step` and
   `readme_documents_every_step_and_flag` enforce both.
-- `STEP_LABELS` in `app/src/lib/model.ts`, and the hand-written `NAMES` in `model.test.ts`. The
-  label test only walks that list, so it misses a step left out of it.
-- `rich_machine` in `tests/dry_run.rs` must give the step something to report, because the dry-run
-  test wants a row from every step. If the step is opt-in, add its flag to `every_opt_in` too.
-- `scripts/parity.ps1`: add the step to the default `--skip` list when the old script has no such
-  row.
+
+A renamed step also loses its tick in saved settings, because `settings.json` stores step names.
 
 ## Toolchain pins
 
