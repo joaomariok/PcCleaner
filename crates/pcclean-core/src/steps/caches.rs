@@ -60,6 +60,98 @@ pub fn pip(ctx: &Ctx, report: &mut Report) {
     );
 }
 
+// ---- Poetry ----------------------------------------------------------------------------------------
+
+/// The cache names in `poetry cache list` output; other lines ("No caches found") are left out.
+pub(crate) fn poetry_cache_names(lines: &[String]) -> Vec<&str> {
+    lines
+        .iter()
+        .map(|l| l.trim())
+        .filter(|l| {
+            !l.is_empty()
+                && l.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        })
+        .collect()
+}
+
+/// Poetry's major and minor version from `poetry --version`: "Poetry (version 2.1.3)", or
+/// "Poetry version 1.1.15" before 1.2.
+pub(crate) fn poetry_version(lines: &[String]) -> Option<(u32, u32)> {
+    lines.iter().flat_map(|l| l.split_whitespace()).find_map(|word| {
+        let mut parts = word.trim_matches(|c: char| !c.is_ascii_digit()).split('.');
+        let major = parts.next()?.parse().ok()?;
+        let minor = parts.next()?.parse().ok()?;
+        Some((major, minor))
+    })
+}
+
+/// Before 1.4, `poetry cache clear` answers its own "Delete N entries?" with no under `-n`, exits 0
+/// and clears nothing.
+const POETRY_MIN: (u32, u32) = (1, 4);
+
+/// `poetry cache clear --all <name>` for each cache Poetry lists. It empties `cache\repositories`;
+/// the virtualenvs and artifacts beside it are left alone.
+pub fn poetry(ctx: &Ctx, report: &mut Report) {
+    const NAME: &str = "Poetry cache";
+    const NOTE: &str = "package caches; artifacts and virtualenvs kept";
+    ctx.ui.step(NAME);
+    let row = || RowSpec::new(NAME, Mode::Default);
+    let Some(exe) = ctx.find_tool(&["poetry.exe", "poetry.cmd", "poetry.bat"]) else {
+        report.add(ctx, "Poetry", row().note("tool not installed"));
+        return;
+    };
+    let Some(dir) = tool_path(ctx, &exe, &["config", "cache-dir"], NAME) else {
+        report.add(
+            ctx,
+            "Poetry",
+            row().freed(Some(0)).note("cache folder not found, skipped"),
+        );
+        return;
+    };
+    let dirs = [dir.join(r"cache\repositories")];
+    let found = path_bytes(ctx, &dirs);
+    if !ctx.apply() {
+        report.add(ctx, "Poetry", row().found(Some(found)).note(NOTE));
+        return;
+    }
+    // A version that cannot be read is taken as recent enough: the freed size shows the outcome.
+    let version = poetry_version(&ctx.query(&exe, &["--version"], NAME).stdout);
+    if version.is_some_and(|v| v < POETRY_MIN) {
+        report.add(
+            ctx,
+            "Poetry",
+            row()
+                .found(Some(found))
+                .freed(Some(0))
+                .note("Poetry 1.4 or later needed"),
+        );
+        return;
+    }
+    let list = ctx.query(&exe, &["cache", "list"], NAME);
+    let mut fail = list.code != 0;
+    for name in poetry_cache_names(&list.stdout) {
+        if ctx
+            .run_change(&exe, &["cache", "clear", "--all", name, "-n"], NAME)
+            .code
+            != 0
+        {
+            fail = true;
+        }
+    }
+    let freed = found as i64 - path_bytes(ctx, &dirs) as i64;
+    let note = if fail {
+        "tool reported an error, see log"
+    } else {
+        NOTE
+    };
+    report.add(
+        ctx,
+        "Poetry",
+        row().found(Some(found)).freed(Some(freed)).note(note),
+    );
+}
+
 pub fn yarn(ctx: &Ctx, report: &mut Report) {
     run_tool_cache(
         ctx,

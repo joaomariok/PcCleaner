@@ -143,7 +143,7 @@ mod tests {
     fn only_and_skip_select_steps() {
         let only = Selection::new(vec![], vec!["Npm", "Cargo"]).unwrap();
         assert!(only.runs("Npm") && only.runs("Cargo") && !only.runs("Temp"));
-        assert_eq!(only.not_run().len(), 27);
+        assert_eq!(only.not_run().len(), 28);
         let skip = Selection::new(vec!["Dism"], vec![]).unwrap();
         assert!(!skip.runs("Dism") && skip.runs("Temp"));
         assert_eq!(skip.not_run(), vec!["Dism"]);

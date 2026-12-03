@@ -166,6 +166,7 @@ pub const STEPS: &[StepDef] = &[
     step("Npm", "npm cache", caches::npm),
     step("Pnpm", "pnpm store", caches::pnpm),
     step("Pip", "pip cache", caches::pip),
+    step("Poetry", "Poetry cache", caches::poetry),
     step("Yarn", "Yarn cache", caches::yarn),
     step("Bun", "Bun cache", caches::bun),
     step("Go", "Go build cache", caches::go),

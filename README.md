@@ -58,6 +58,7 @@ ticked. Every step is measured by a scan either way.
 | `Npm` | `npm cache clean --force` | default | |
 | `Pnpm` | `pnpm store prune` | default | Removes only unreferenced packages |
 | `Pip` | `pip cache purge` | default | |
+| `Poetry` | `poetry cache clear --all` for each cache | default | Virtualenvs and artifacts kept; needs Poetry 1.4 or later |
 | `Yarn` | `yarn cache clean` | default | Yarn 1; Yarn 2+ caches per project |
 | `Bun` | `bun pm cache rm` | default | |
 | `Go` | `go clean -cache` | default | Module cache kept |

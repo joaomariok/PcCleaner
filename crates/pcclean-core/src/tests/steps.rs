@@ -873,3 +873,100 @@ fn intellisense_browse_database_folders_go_whole_after_30_days_unused() {
         "ipch is not a browse database folder"
     );
 }
+
+// ---- Poetry ------------------------------------------------------------------------------------------
+
+#[test]
+fn poetry_cache_names_skip_messages() {
+    let lines: Vec<String> = ["PyPI", " bart-source ", "", "No caches found", "_default_cache"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(
+        crate::steps::caches::poetry_cache_names(&lines),
+        ["PyPI", "bart-source", "_default_cache"]
+    );
+}
+
+#[test]
+fn poetry_versions_read_in_both_formats() {
+    let v = |line: &str| crate::steps::caches::poetry_version(&[line.to_string()]);
+    assert_eq!(v("Poetry (version 2.1.3)"), Some((2, 1)));
+    assert_eq!(v("Poetry version 1.1.15"), Some((1, 1)));
+    assert_eq!(v("Poetry (version 2.0.0b1)"), Some((2, 0)));
+    assert_eq!(v("command not found"), None);
+}
+
+#[test]
+fn poetry_before_1_4_is_not_run() {
+    for (version, runs) in [
+        ("Poetry (version 1.3.2)", false),
+        ("Poetry (version 1.4.0)", true),
+    ] {
+        let t = tempfile::tempdir().unwrap();
+        let mut sys = FakeSys::new(t.path());
+        sys.add_tool("poetry.exe");
+        let dir = t.path().join("pypoetry");
+        write_file(&dir.join(r"cache\repositories\PyPI\a"), 10, 0);
+        let dir_text = dir.display().to_string();
+        sys.respond(move |_, args| match args.join(" ").as_str() {
+            "config cache-dir" => CmdOutput::ok(&[&dir_text]),
+            "--version" => CmdOutput::ok(&[version]),
+            "cache list" => CmdOutput::ok(&["PyPI"]),
+            _ => CmdOutput::ok(&[]),
+        });
+        let run = apply(&sys, &["Poetry"]);
+        let row = run.row("Poetry cache");
+        if runs {
+            assert_eq!(sys.change_log(), ["run poetry.exe cache clear --all PyPI -n"]);
+        } else {
+            assert_eq!(
+                (row.note.as_str(), row.freed_bytes),
+                ("Poetry 1.4 or later needed", Some(0))
+            );
+            assert!(sys.change_log().is_empty());
+        }
+    }
+}
+
+#[test]
+fn poetry_clears_each_listed_cache_and_keeps_virtualenvs() {
+    let t = tempfile::tempdir().unwrap();
+    let mut sys = FakeSys::new(t.path());
+    sys.add_tool("poetry.exe");
+    let dir = t.path().join("pypoetry");
+    write_file(&dir.join(r"cache\repositories\PyPI\_http\a"), 10, 0);
+    write_file(&dir.join(r"virtualenvs\proj\pyvenv.cfg"), 10, 0);
+    let dir_text = dir.display().to_string();
+    // No answer to `--version`: a version that cannot be read does not stop the clean.
+    sys.respond(move |_, args| match args.join(" ").as_str() {
+        "config cache-dir" => CmdOutput::ok(&[&dir_text]),
+        "cache list" => CmdOutput::ok(&["PyPI", "bart-source"]),
+        _ => CmdOutput::ok(&[]),
+    });
+    let scan = dry(&sys, &["Poetry"]);
+    assert_eq!(scan.row("Poetry cache").found_bytes, Some(10));
+    assert!(sys.change_log().is_empty());
+    let run = apply(&sys, &["Poetry"]);
+    assert_eq!(
+        run.row("Poetry cache").note,
+        "package caches; artifacts and virtualenvs kept"
+    );
+    assert_eq!(
+        sys.change_log(),
+        [
+            "run poetry.exe cache clear --all PyPI -n",
+            "run poetry.exe cache clear --all bart-source -n"
+        ]
+    );
+    assert!(dir.join(r"virtualenvs\proj\pyvenv.cfg").exists());
+}
+
+#[test]
+fn poetry_missing_is_reported_not_run() {
+    let t = tempfile::tempdir().unwrap();
+    let sys = FakeSys::new(t.path());
+    let run = apply(&sys, &["Poetry"]);
+    assert_eq!(run.row("Poetry cache").note, "tool not installed");
+    assert!(sys.change_log().is_empty());
+}

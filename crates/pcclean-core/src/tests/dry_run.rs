@@ -35,6 +35,7 @@ pub(crate) fn rich_machine(t: &Path, admin: bool) -> FakeSys {
         "npm.cmd",
         "pnpm.cmd",
         "pip.exe",
+        "poetry.exe",
         "yarn.cmd",
         "bun.exe",
         "go.exe",
@@ -196,6 +197,7 @@ fn dry_run_changes_nothing_with_every_step_and_opt_in() {
         for q in sys.query_log() {
             let ok = [
                 "config get",
+                "config cache-dir",
                 "store path",
                 "cache dir",
                 "pm cache",
