@@ -1,5 +1,7 @@
 # PcClean
 
+> **PcClean is now part of [PcTools](https://github.com/joaomariok/PcTools)**, one app that also graphs your sensors. On its first start, it copies your choices and custom folders from PcClean. This repository is archived, and gets no more updates.
+
 Targeted, safe disk cleanup for Windows 11. It measures what each category would free, lets you tick
 what to clean, and only then deletes. It cleans caches and leftovers that tools and Windows rebuild
 on their own, and it never touches documents, cookies, logins or site data.
